@@ -32,11 +32,14 @@ and the phone keeps that script's address and private key to itself.
    **Who has access: Anyone**, then **Deploy**. Copy the **Web app URL** (it ends in `/exec`).
    "Anyone" is what lets the phone app reach the script; the private key is what keeps everyone else out.
 
-### 3. Install it on the phone
-1. On the phone, open **https://sellputs19.github.io/edgehound/** in Chrome.
-2. Paste the web app URL and the private key, then tap **Connect**.
-3. Tap Chrome's **⋮** menu, then **Add to home screen**, then **Install**.
-4. Open EdgeHound from the home screen. It runs full screen.
+### 3. Connect, then install on the phone and tablet
+1. On the computer, open **https://sellputs19.github.io/edgehound/**, paste the web app URL and the private key, and tap **Connect**.
+2. Tap **Connection** in the green header, then **Show scan code for another device**.
+3. Scan the code with the phone's camera and open the link in Chrome. That device is now connected, with nothing to type.
+4. In Chrome tap **⋮**, then **Add to home screen**, then **Install**. Open EdgeHound from the home screen; it runs full screen.
+5. Do steps 3 and 4 again on the tablet.
+
+The scan code holds the private key, so don't share a picture of it.
 
 To change or clear the connection later, tap **Connection** in the app's green header.
 If the key ever gets out, run **edgehoundNewKey** in the script and enter the new key in the app.
@@ -52,6 +55,7 @@ so the web app URL stays the same.
 | `eh.js` | Stands in for Claude's Google Sheets connection by calling your Google script |
 | `apps-script/EdgeHound.gs` | The Google script: reads and writes only the Betting Tracker Pro sheet, only with the key |
 | `manifest.webmanifest`, `sw.js`, `icons/` | What makes it install and open full screen |
+| `vendor/qrcode.js` | Kazuhiko Arase's QR code generator (MIT), for the scan code |
 
 When the Claude version of the app changes, copy its page over `src/app.html`, run `python3 build.py`
 and push. The installed app picks up the new version the next time it opens.

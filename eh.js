@@ -7,6 +7,22 @@
   var KEY = "eh.conn";
   var conn = null;
   try { conn = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { conn = null; }
+  // a connection handed over from another device by scan code: #c=<base64url of {u,k}>; it never reaches any server
+  var handed = null;
+  (function () {
+    var m = /^#c=([A-Za-z0-9_-]+)$/.exec(location.hash || "");
+    if (!m) return;
+    try {
+      var o = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")));
+      if (o && /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(o.u) && typeof o.k === "string" && o.k.length >= 20) handed = { url: o.u, key: o.k };
+    } catch (e) {}
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  })();
+  if (handed) { conn = handed; try { localStorage.setItem(KEY, JSON.stringify(conn)); } catch (e) {} }
+  function pairLink(c) {
+    var b = btoa(JSON.stringify({ u: c.url, k: c.key })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return location.origin + location.pathname + "#c=" + b;
+  }
   var waiting = [];
 
   function goodUrl(u) { return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u); }
@@ -74,6 +90,7 @@
     "#eh-conn p{margin:0;color:var(--mute,#555);font-size:15px}" +
     "#eh-conn .err{color:light-dark(#b0123f,#ff8fab);font-weight:600}" +
     "#eh-conn .good{color:var(--gdeep,#00804f);font-weight:600}" +
+    "#eh-conn .qr img{width:min(320px,80vw);height:auto;border-radius:12px;background:#fff;display:block;margin:4px 0 8px}" +
     ".eh-gear{float:right;margin:2px 0 0 10px;min-height:40px;padding:0 12px;border-radius:20px;border:1.5px solid rgba(255,255,255,.6);background:transparent;color:#fff;font:600 14px 'Schibsted Grotesk',system-ui,sans-serif}";
 
   function el(t, attrs, txt) { var e = document.createElement(t); for (var k in attrs || {}) e.setAttribute(k, attrs[k]); if (txt != null) e.textContent = txt; return e; }
@@ -95,7 +112,21 @@
     if (conn) {
       var close = el("button", { class: "btn alt", type: "button" }, "Close");
       close.onclick = function () { box.remove(); };
-      var forget = el("button", { class: "btn pink", type: "button" }, "Forget on this phone");
+      var qrBtn = el("button", { class: "btn", type: "button" }, "Show scan code for another device");
+      var qrBox = el("div", { class: "qr" });
+      qrBtn.onclick = function () {
+        if (qrBox.firstChild) { qrBox.textContent = ""; return; }
+        var go = function () {
+          try {
+            var q = window.qrcode(0, "M"); q.addData(pairLink(conn)); q.make();
+            var img = el("img", { alt: "Scan code that connects another device to EdgeHound" }); img.src = q.createDataURL(6, 3);
+            qrBox.append(img, el("p", null, "Scan this with your phone or tablet camera and open the link. It connects that device and installs nothing. The code holds your private key, so don't share a picture of it."));
+          } catch (e) { qrBox.textContent = "The scan code couldn't be made here."; }
+        };
+        if (window.qrcode) go();
+        else { var sc = document.createElement("script"); sc.src = "vendor/qrcode.js"; sc.onload = go; sc.onerror = function () { qrBox.textContent = "The scan code couldn't load. Check your connection."; }; document.head.append(sc); }
+      };
+      var forget = el("button", { class: "btn pink", type: "button" }, "Forget on this device");
       forget.onclick = function () { try { localStorage.removeItem(KEY); } catch (e) {} location.reload(); };
       row.append(close, forget);
     }
@@ -116,6 +147,7 @@
       }
     };
     inner.append(img, h, p, lu, lk, row, msg);
+    if (conn && typeof qrBtn !== "undefined") inner.append(qrBtn, qrBox);
     box.append(inner);
     document.body.append(box);
     (conn ? save : u).focus();
@@ -126,6 +158,7 @@
     var hw = document.querySelector("header .wrap");
     if (hw) { var g = el("button", { class: "eh-gear", type: "button" }, "Connection"); g.onclick = panel; hw.prepend(g); }
     if (!conn) panel();
+    else if (handed) { var t = el("div", { class: "msg good" }, "This device is connected to your sheet."); var st = document.getElementById("status"); if (st) st.append(t); }
   });
 
   if ("serviceWorker" in navigator) {
