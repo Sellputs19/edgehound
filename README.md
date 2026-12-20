@@ -1,0 +1,60 @@
+# EdgeHound
+
+<img src="icons/icon-192.png" width="96" alt="EdgeHound icon">
+
+EdgeHound is the Bet Tracker Pro app as a real phone app: it installs on the home screen with its own
+name and icon and opens full screen. It shows the sharp-scan picks, logs bets to Wagers in one tap,
+settles open bets, and shows your stats, all in the Betting Tracker Pro Google Sheet.
+
+This repository holds **code only**. There is no sheet data, no API key and no private key in it.
+The app reaches the sheet through a small Google Apps Script that runs in your own Google account,
+and the phone keeps that script's address and private key to itself.
+
+## One-time setup
+
+### 1. Turn on the web page (GitHub)
+1. On GitHub, open this repository, then **Settings**.
+2. Under **General**, scroll to **Danger Zone**, tap **Change visibility**, and pick **Public**.
+   (GitHub only hosts pages from private repositories on paid plans.)
+3. Open **Settings > Pages**. Under **Build and deployment**, set Source to **Deploy from a branch**,
+   Branch to **main** and folder **/ (root)**, then **Save**.
+4. About a minute later the app is at **https://sellputs19.github.io/edgehound/**
+
+### 2. Make the Google script (easiest on a computer)
+1. Go to **script.google.com**, signed in to the Google account that owns Betting Tracker Pro,
+   and tap **New project**. Name it **EdgeHound**.
+2. Delete what's in `Code.gs` and paste in everything from [`apps-script/EdgeHound.gs`](apps-script/EdgeHound.gs). Save.
+3. In the toolbar, pick **edgehoundSetup** and tap **Run**. Google asks you to allow it to see and edit
+   your spreadsheets. Because it's your own script, Google shows "Google hasn't verified this app":
+   tap **Advanced**, then **Go to EdgeHound**, then **Allow**.
+4. The log at the bottom shows **EdgeHound private key: …**. Copy that key.
+5. Tap **Deploy > New deployment**, choose type **Web app**, set **Execute as: Me** and
+   **Who has access: Anyone**, then **Deploy**. Copy the **Web app URL** (it ends in `/exec`).
+   "Anyone" is what lets the phone app reach the script; the private key is what keeps everyone else out.
+
+### 3. Install it on the phone
+1. On the phone, open **https://sellputs19.github.io/edgehound/** in Chrome.
+2. Paste the web app URL and the private key, then tap **Connect**.
+3. Tap Chrome's **⋮** menu, then **Add to home screen**, then **Install**.
+4. Open EdgeHound from the home screen. It runs full screen.
+
+To change or clear the connection later, tap **Connection** in the app's green header.
+If the key ever gets out, run **edgehoundNewKey** in the script and enter the new key in the app.
+After you change the script's code, use **Deploy > Manage deployments > Edit > New version**
+so the web app URL stays the same.
+
+## How it fits together
+
+| File | What it does |
+| --- | --- |
+| `src/app.html` | An exact copy of the Bet Tracker Pro page from claude.ai |
+| `build.py` | Makes `index.html` from it: adds the install files and `eh.js`, and the EdgeHound name |
+| `eh.js` | Stands in for Claude's Google Sheets connection by calling your Google script |
+| `apps-script/EdgeHound.gs` | The Google script: reads and writes only the Betting Tracker Pro sheet, only with the key |
+| `manifest.webmanifest`, `sw.js`, `icons/` | What makes it install and open full screen |
+
+When the Claude version of the app changes, copy its page over `src/app.html`, run `python3 build.py`
+and push. The installed app picks up the new version the next time it opens.
+
+Features that need Claude itself (asking Claude, Claude-only connections) can't run here;
+everything that reads or writes the sheet does.
