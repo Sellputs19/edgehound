@@ -48,5 +48,10 @@ for name, pat, rep in steps:
 if "window.claude" not in out or 'use("mcp")' not in out:
     sys.exit("build stopped: the app no longer starts its sheet connection with claude.use(\"mcp\"); eh.js needs updating")
 
+# a version tag on eh.js, so phones never keep running an old copy from their cache
+import hashlib
+ver = hashlib.sha256((ROOT / "eh.js").read_bytes()).hexdigest()[:10]
+out = out.replace('<script src="eh.js"></script>', f'<script src="eh.js?v={ver}"></script>', 1)
+
 (ROOT / "index.html").write_text(out, encoding="utf-8")
 print(f"index.html built ({len(out):,} bytes)")
