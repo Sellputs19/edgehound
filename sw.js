@@ -1,7 +1,7 @@
 // EdgeHound service worker: lets the app install and open full screen.
 // Always tries the network first so you get the newest version; the saved copy is only a fallback.
 // Your sheet data (script.google.com) is never saved here.
-const CACHE = "edgehound-v1";
+const CACHE = "edgehound-v2";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", e => {

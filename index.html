@@ -84,6 +84,20 @@ summary::-webkit-details-marker{display:none}summary::after{content:"▸";margin
 .health span.bad{background:var(--pink);color:var(--pinkink);font-weight:600}
 .chk{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--ink);min-height:44px}.chk input{width:22px;height:22px;min-height:0;flex:none}
 .filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.live{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--soft);font-size:15px;display:grid;gap:3px}.live b{font-size:17px}.live .mu{font-size:13px}
+.lvv{font-weight:600}.lvv.good{color:var(--gdeep)}.lvv.gone{color:light-dark(#b0123f,#ff8fab)}
+.tm{container-type:inline-size;margin-bottom:4px}
+.tmg{width:100%;border-collapse:separate;border-spacing:3px;font-size:13px;table-layout:fixed}
+.tmg th{font-size:12px;color:var(--mute);font-weight:600;text-align:center;padding:2px 0;border:0;white-space:nowrap}
+.tmg th:first-child{text-align:left;width:5.6em}.tmg th.tot{width:3.4em}
+.tmg td{padding:0;border:0;text-align:center}
+.tmg td:first-child{font-size:13px;color:var(--mute);text-align:left;white-space:normal;line-height:1.15}
+.tmg button{width:100%;min-height:44px;border:0;border-radius:7px;background:var(--soft);color:var(--ink);font:600 13px "Schibsted Grotesk",sans-serif;padding:0;font-variant-numeric:tabular-nums}
+.tmg button i{font-style:normal;display:none}.tmg td.tot button i{display:inline}
+@container (min-width:470px){.tmg button i{display:inline}}
+.tmg button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:-3px}
+.tmg button.few{opacity:.45}
+.tmd{margin:8px 0 4px;padding:10px 12px;border-radius:10px;background:var(--soft);font-size:14px}
 @media(max-width:380px){nav button{font-size:14px}.big b{font-size:18px}th,td{padding:7px 5px}}
 @media(prefers-reduced-motion:no-preference){.card{transition:border-color .2s}}
 </style>
@@ -320,6 +334,99 @@ function isDup(wagers, o){
   return wagers.some(w=>n(w.matchup)===n(o.matchup)&&n(w.sel)===n(o.sel)&&n(w.book)===n(o.book)&&n(w.market)===n(o.market)&&(w.result===""||w.result==="Pending"));
 }
 function payout(odds, stake){ if(!odds||!stake) return 0; return odds>0?stake*odds/100:stake*100/Math.abs(odds); }
+// ---- live price check: one game, one market, about 1 Odds API credit (PriceCheck.gs in the sheet holds the key) ----
+const ODDS_KEY = {nhl:"icehockey_nhl",nfl:"americanfootball_nfl",ncaaf:"americanfootball_ncaaf",ncaab:"basketball_ncaab",nba:"basketball_nba",ahl:"icehockey_ahl",euroleague:"basketball_euroleague",
+  epl:"soccer_epl",mls:"soccer_usa_mls",laliga:"soccer_spain_la_liga",bundes:"soccer_germany_bundesliga",seriea:"soccer_italy_serie_a",ligue1:"soccer_france_ligue_one",ucl:"soccer_uefa_champs_league",
+  uel:"soccer_uefa_europa_league",ered:"soccer_netherlands_eredivisie",champ:"soccer_efl_champ",uecl:"soccer_uefa_europa_conference_league",unl:"soccer_uefa_nations_league",euroq:"soccer_uefa_euro_qualification"};
+// Pinnacle + your 8 books + one second sharp = 10 books = billed as 1 region, so 1 credit for 1 market
+const LIVE_BOOKS = "pinnacle,fanduel,draftkings,betmgm,fanatics,betrivers,williamhill_us,ballybet,espnbet";
+function liveArgs(p){
+  const sk=ODDS_KEY[String(p.sport).toLowerCase()], mk={Moneyline:"h2h",Spread:"spreads",Total:"totals"}[p.market];
+  if(!sk||!mk||!/^[a-zA-Z0-9]{8,64}$/.test(String(p.event||""))) return null;
+  return {sport:sk, event:String(p.event), market:mk, books:LIVE_BOOKS+","+(sk.startsWith("soccer_")||sk==="basketball_euroleague"?"betfair_ex_uk":"circasports")};
+}
+function liveFormula(a, tapMs){ return `=BTP_PRICE("${a.sport}","${a.event}","${a.market}","${a.books}",${Math.round(tapMs)})`; }
+// Shin de-vig, same as scan.py
+function shinDevig(dec){
+  const imp=dec.map(o=>1/o), beta=imp.reduce((a,b)=>a+b,0), sum=a=>a.reduce((s,x)=>s+x,0);
+  if(beta<=1+1e-9) return imp.map(x=>x/beta);
+  const pr=z=>imp.map(x=>(Math.sqrt(z*z+4*(1-z)*x*x/beta)-z)/(2*(1-z)));
+  let lo=0,hi=0.4; if(sum(pr(hi))>1) return imp.map(x=>x/beta);
+  for(let i=0;i<60;i++){ const mid=(lo+hi)/2; if(sum(pr(mid))>1) lo=mid; else hi=mid; }
+  const p=pr((lo+hi)/2), s=sum(p); return p.map(x=>x/s);
+}
+const liveLk=x=>String(Math.round(Number(x)*100)/100);
+// one book's market from the PriceCheck.gs answer: h2h {name:price}, spreads {homeLine:{home,away}}, totals {line:{Over,Under}}
+function liveBook(b, home, away){
+  const d={key:b[0], title:b[1], upd:Date.parse(b[2])||null, h2h:{}, spreads:{}, totals:{}};
+  (b[3]||[]).forEach(([name,price,pt])=>{ if(!(price>1)) return;
+    if(pt==null){ d.h2h[name]=price; return; }
+    if(name==="Over"||name==="Under"){ (d.totals[liveLk(pt)]=d.totals[liveLk(pt)]||{})[name]=price; return; }
+    if(name!==home&&name!==away) return;
+    const hl=name===home?pt:-pt; (d.spreads[liveLk(hl)]=d.spreads[liveLk(hl)]||{})[name===home?"home":"away"]=price; });
+  return d;
+}
+function livePrice(bk, market, line, side, home, away){
+  if(!bk) return null;
+  if(market==="Moneyline") return bk.h2h[{home,away,draw:"Draw"}[side]]||null;
+  if(market==="Spread") return (bk.spreads[liveLk(line)]||{})[side]||null;
+  return (bk.totals[liveLk(line)]||{})[side==="over"?"Over":"Under"]||null;
+}
+// no-vig probability of one selection (scan.py pinnacle_fair); null when that exact line isn't quoted or the margin is too wide
+function liveFair(bk, market, line, side, home, away, maxOver){
+  if(!bk) return null; maxOver=maxOver||1.08;
+  if(market==="Moneyline"){
+    const names=[home,away].concat("Draw" in bk.h2h?["Draw"]:[]);
+    if(!names.every(n=>bk.h2h[n]>1)) return null;
+    const px=names.map(n=>bk.h2h[n]); if(px.reduce((s,x)=>s+1/x,0)>maxOver) return null;
+    return shinDevig(px)[names.indexOf({home,away,draw:"Draw"}[side])];
+  }
+  const d=market==="Spread"?bk.spreads[liveLk(line)]:bk.totals[liveLk(line)], ks=market==="Spread"?["home","away"]:["Over","Under"];
+  if(!d||!(d[ks[0]]>1&&d[ks[1]]>1)||1/d[ks[0]]+1/d[ks[1]]>maxOver) return null;
+  return shinDevig([d[ks[0]],d[ks[1]]])[(side==="home"||side==="over")?0:1];
+}
+// the line(s) a book quotes now for this side, nearest the pick's line first (for "line moved to ...")
+function liveLines(bk, market, line, side){
+  if(!bk||market==="Moneyline") return [];
+  const pool=market==="Spread"?bk.spreads:bk.totals, k=market==="Spread"?side:(side==="over"?"Over":"Under");
+  return Object.keys(pool).filter(l=>pool[l][k]>1).map(Number).sort((a,b)=>Math.abs(a-line)-Math.abs(b-line));
+}
+// the pick checked against the live answer: one entry per book (the pick's book, then its 2nd book)
+function liveCheck(p, data, nowMs){
+  if(typeof data==="string"){ try{ data=JSON.parse(data); }catch(e){ return {err:"bad"}; } }
+  if(!data||!data.b) return {err:"bad"};
+  const [sAway,sHome]=String(p.matchup).split(" @ ").map(s=>s.trim());
+  let side=String(p.side||"").toLowerCase(), line=p.market==="Moneyline"?0:num(p.line);
+  if(p.market!=="Moneyline"&&line==null) return {err:"line"};
+  // neutral-site games: the feed can list the teams the other way round (scan.py clv_orientation)
+  if(data.h===sAway&&data.a===sHome&&(side==="home"||side==="away")){ side=side==="home"?"away":"home"; if(p.market==="Spread") line=-line; }
+  const bks={}; data.b.forEach(b=>{ const d=liveBook(b,data.h,data.a); bks[String(d.title).toLowerCase()]=d; bks[d.key]=d; });
+  const pin=bks.pinnacle, sharp2=bks.circasports||bks.betfair_ex_uk;
+  const fair=liveFair(pin,p.market,line,side,data.h,data.a), fair2=liveFair(sharp2,p.market,line,side,data.h,data.a,1.2);
+  const pinLines=fair==null?liveLines(pin,p.market,line,side):[];
+  // a line as you'd bet it: your side's spread number, or Over/Under and the total
+  const lineTxt=L=>L==null?"":p.market==="Spread"?((side==="home"?L:-L)>0?"+":"")+(side==="home"?L:-L):(side==="over"?"Over ":"Under ")+L;
+  const out={fair, fair2, sharp2:sharp2?sharp2.title:"", pinUpd:pin&&pin.upd, pinMissing:!pin, pinLine:pinLines.length?lineTxt(pinLines[0]):null,
+    walk:fair!=null?walkAway(fair):null, rem:data.r, cost:data.l, at:nowMs, books:[]};
+  [[p.book,p.price],[p.book2,p.price2]].forEach(([title,was])=>{ if(!title||was==null) return;
+    const bk=bks[String(title).toLowerCase()], dec=livePrice(bk,p.market,line,side,data.h,data.a);
+    const lines=dec?[]:liveLines(bk,p.market,line,side);
+    const now=dec?decToAmer(dec):null, edge=dec&&fair!=null?Math.round((fair*dec-1)*1000)/10:null;
+    out.books.push({book:title, was, now, dec, edge, edge2:dec&&out.fair2!=null?Math.round((out.fair2*dec-1)*1000)/10:null,
+      upd:bk&&bk.upd, posted:!!bk, newLine:lines.length?lineTxt(lines[0]):null,
+      newPrice:lines.length?decToAmer(livePrice(bk,p.market,lines[0],side,data.h,data.a)):null,
+      verdict:!dec?"none":edge==null?"nofair":edge>=1.5?"good":edge>=1?"thin":"gone"});
+  });
+  return out;
+}
+const LIVE_ERR = {nokey:"The price check needs your Odds API key in the sheet's script (Script properties, ODDS_API_KEY).", expired:"That check timed out. Tap Check price again.",
+  gone:"The Odds API no longer lists this game (it may have started or been taken down).", args:"This pick can't be checked (its game id looks wrong).",
+  name:"The price check script isn't in your sheet yet (BTP_PRICE not found).", wait:"The sheet didn't answer in time. Tap Check price again in a moment.", bad:"The price check sent back something unreadable."};
+function liveErrText(v){ v=String(v||""); const k=v.replace(/^ERR:/,"").split(" ")[0];
+  if(k==="low") return "Price checks are paused: only "+v.split(" ")[1]+" credits are left on your price check key. They start again when its credits reset.";
+  if(k==="http") return "The Odds API answered with error "+v.split(" ")[1]+(v.split(" ")[1]==="401"?" (the key in the script looks wrong).":".");
+  if(k==="fetch") return "The sheet couldn't reach the Odds API just now. Try again.";
+  return LIVE_ERR[k]||("The price check failed: "+v.slice(0,80)); }
 // suggested stake: half Kelly on the pick's edge vs Pinnacle, capped at your unit, in $5 steps, never under $5 (same rule as the Telegram alert, scan.py suggested_stake)
 function suggestedStake(price, edgePct, bank, cap){ if(price==null||!(edgePct>0)||!(bank>0)||!(cap>=5)) return null; const b=toDec(price)-1; if(!(b>0)) return null;
   const s=5*Math.round(Math.min(bank*0.5*edgePct/100/b, cap)/5); return Math.max(5, Math.min(s, 5*Math.floor(cap/5))); }
@@ -379,6 +486,37 @@ function boostPinFind(rows, q, max){
   return (rows||[]).filter(r=>{ const h=[r.matchup,r.sel,r.sport,tag(r.sport),r.market].join(" ").toLowerCase(); return words.every(w=>h.includes(w)); })
     .sort((a,b)=>String(a.matchup).localeCompare(String(b.matchup))||String(a.market).localeCompare(String(b.market))).slice(0,max||12);
 }
+
+// ---- Edge timing map: when picks show up (Arizona time) and how long they last (Edge_Life) ----
+const TM_DAYS=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+const TM_BLOCKS=["Before 7 AM","7 AM","8 AM","9 AM","10 AM","11 AM","12–2 PM","2–4 PM","4–8 PM","8 PM","9 PM–midnight"];
+function tmBlock(h){ return h<7?0:h<=11?h-6:h<14?6:h<16?7:h<20?8:h===20?9:10; }
+function tmWhen(ms){ const d=new Date(ms+AZ_OFFSET_H*3600e3); return {day:(d.getUTCDay()+6)%7, block:tmBlock(d.getUTCHours())}; }
+// Edge_Life A2:J rows -> {"event|market|side|first seen": {next, gone}}; the scan logs each pick on the Edge_Life row it first saw it
+function parseLife(values){
+  const out={};
+  (values||[]).forEach(r=>{ if(!r||!r[0]||!r[4]) return;
+    const k=String(r[0]).split("|"), seen=parseLogged(r[4]), chk=num(r[6])||0, pres=num(r[7])||0, gone=parseLogged(r[9]);
+    out[[k[0],k[1],k[3],String(r[4]).slice(0,16)].join("|")]={next:chk>=2?pres>=2:null, gone:String(r[8]).trim()==="Gone"&&gone&&seen?Math.round((gone-seen)/60000):null}; });
+  return out;
+}
+function lifeKey(p){ return [p.event,p.market,p.side,String(p.logged).slice(0,16)].join("|"); }
+function tmStats(list){
+  const e=list.filter(p=>p.edge!=null), c=list.filter(p=>p.clv!=null), nx=list.filter(p=>p.life&&p.life.next!=null), g=list.filter(p=>p.life&&p.life.gone!=null).map(p=>p.life.gone).sort((a,b)=>a-b);
+  const avg=a=>a.length?a.reduce((t,x)=>t+x,0)/a.length:null;
+  return {n:list.length, edge:avg(e.map(p=>p.edge)), clv:avg(c.map(p=>p.clv)), clvN:c.length,
+    next:nx.length?nx.filter(p=>p.life.next).length/nx.length*100:null, nextN:nx.length,
+    gone:g.length?(g.length%2?g[(g.length-1)/2]:(g[g.length/2-1]+g[g.length/2])/2):null, goneN:g.length};
+}
+// picks: parsePicks rows; life: parseLife; test: which picks count; fromMs: only picks logged since then
+function timingMap(picks, life, test, fromMs){
+  const use=(picks||[]).filter(p=>p.loggedMs&&(!fromMs||p.loggedMs>=fromMs)&&(!test||test(p))).map(p=>({...p, life:(life||{})[lifeKey(p)]||null, ...tmWhen(p.loggedMs)}));
+  const cell={}, rows=[], days=[];
+  for(let b=0;b<TM_BLOCKS.length;b++){ rows.push(tmStats(use.filter(p=>p.block===b))); for(let d=0;d<7;d++) cell[d+"|"+b]=tmStats(use.filter(p=>p.day===d&&p.block===b)); }
+  for(let d=0;d<7;d++) days.push(tmStats(use.filter(p=>p.day===d)));
+  return {cell, rows, days, all:tmStats(use), from:use.length?Math.min(...use.map(p=>p.loggedMs)):null};
+}
+function tmMins(m){ if(m==null) return "–"; if(m<90) return Math.round(m)+" min"; const h=m/60; return (h<10?Math.round(h*2)/2:Math.round(h))+" hr"; }
 
 // ---- Stats: read the sheet's own Dashboard and Edge tabs, by their labels ----
 function cell(r,i){ return r&&r[i]!=null?String(r[i]).trim():""; }
@@ -500,10 +638,80 @@ function pickCard(p){
     const sb=el("button","btn alt","Skip"); sb.onclick=()=>markSkip(p,"Skipped","",null,msg,row);
     const lm=el("button","btn pink","Line moved"); lm.onclick=()=>{skipForm=skipForm===key?null:key; openForm=null; renderPicks();};
     row.append(sb,lm); }
+  { const lv=liveView(p,key); if(lv) c.append(lv);
+    if(liveArgs(p)){ const cb=el("button","btn alt",liveBusy[key]?"Checking…":liveRes[key]&&!liveRes[key].err?"Check again":"Check price"); cb.disabled=!!liveBusy[key]; cb.onclick=()=>runLiveCheck(p,key); row.prepend(cb); } }
   c.append(row,msg);
-  if(openForm===key) c.append(logForm(p));
-  if(skipForm===key&&!sk) c.append(movedForm(p));
+  if(openForm===key){ const lf=logForm(p); c.append(lf); liveFill(lf,p,key,/^Odds you got/); }
+  if(skipForm===key&&!sk){ const mf=movedForm(p); c.append(mf); liveFill(mf,p,key,/^Price you see now/); }
   return c;
+}
+// ---- Check price: one Odds API call through the sheet's PriceCheck.gs (BTP_PRICE), about 1 credit a tap ----
+const liveRes={}, liveBusy={}, nap=ms=>new Promise(r=>setTimeout(r,ms));
+async function runLiveCheck(p,key){
+  const a=liveArgs(p); if(!a||liveBusy[key]) return;
+  liveBusy[key]=true; delete liveRes[key]; renderPicks();
+  let r=null, row=null;
+  try{
+    const colA=await get("Price_Check!A1:A3000"); row=lastFilledRow(colA)+1;
+    if(row>3000){ row=null; throw {message:"the Price_Check tab is full past row 3000."}; }
+    const t=Date.now();
+    await put(`Price_Check!A${row}:F${row}`,[[azSerial(t),tag(p.sport),p.matchup,p.sel,p.book,p.price]]);
+    await putF(`Price_Check!O${row}`,[[liveFormula(a,t)]]);
+    let v="";
+    for(let i=0;i<16;i++){ await nap(i?1500:900);
+      const g=await get(`Price_Check!O${row}`); v=String(g[0]&&g[0][0]!=null?g[0][0]:"");
+      if(v.startsWith("{")||v.startsWith("ERR:")||/^#[A-Z]/.test(v)) break; }
+    if(v.startsWith("{")){ r=liveCheck(p,v,Date.now()); if(r.err) r={err:r.err==="line"?"This pick has no line on the scan, so it can't be checked.":LIVE_ERR.bad}; }
+    else r={err:/^#NAME/.test(v)?LIVE_ERR.name:v.startsWith("ERR:")?liveErrText(v):/^#/.test(v)?"The price check hit an error in the sheet ("+v.slice(0,20)+").":LIVE_ERR.wait};
+  }catch(e){ r={err:errText(e)}; }
+  if(row){ // keep a plain record and drop the formula, so this check can never run (or spend a credit) again
+    const b=(r&&r.books)||[], m=b[0]||{}, s=b[1]||{};
+    try{ await put(`Price_Check!G${row}:O${row}`,[[m.now!=null?m.now:(m.newLine?m.newLine+" "+amer(m.newPrice):""), m.edge!=null?m.edge:"", r&&r.fair!=null?decToAmer(1/r.fair):"",
+      s.book||"", s.now!=null?s.now:"", r.err?r.err:liveVerdict(r).text, r&&r.rem!=null?r.rem:"", p.event, ""]]); }catch(e){}
+  }
+  liveRes[key]=r; liveBusy[key]=false; renderPicks();
+}
+// the best of the pick's two books decides the line under the prices
+function liveVerdict(r){
+  const bs=(r.books||[]).filter(b=>b.edge!=null).sort((x,y)=>y.edge-x.edge), best=bs[0], first=(r.books||[])[0]||{};
+  if(best){ const at=best.book!==first.book?" at "+best.book:"";
+    if(best.verdict==="good") return {cls:"good",text:"Still a bet"+at+": "+(best.edge>0?"+":"")+best.edge.toFixed(1)+"% edge, 1.5% or more."};
+    if(best.verdict==="thin") return {cls:"thin",text:"Thin"+at+": +"+best.edge.toFixed(1)+"%, still above your 1% walk-away."};
+    return {cls:"gone",text:"Gone: "+(best.edge>0?"+":"")+best.edge.toFixed(1)+"% is below your 1% walk-away. Tap Line moved to log it."}; }
+  if((r.books||[]).some(b=>b.dec)) return {cls:"thin",text:"The price is up, but Pinnacle doesn't quote this exact bet now, so the edge can't be worked out."};
+  return {cls:"gone",text:"Not available at the scan's line right now."};
+}
+function liveView(p,key){
+  if(liveBusy[key]) return el("div","live mu","Checking the price at "+p.book+(p.book2?" and "+p.book2:"")+" and Pinnacle…");
+  const r=liveRes[key]; if(!r) return null;
+  const box=el("div","live");
+  if(r.err){ box.append(el("div",null,r.err)); return box; }
+  r.books.forEach(b=>{ const ln=el("div");
+    if(b.now!=null){ ln.append(el("b",null,amer(b.now))," "+b.book+(b.now===b.was?" (same as the scan)":" (scan "+amer(b.was)+")"));
+      if(b.edge!=null) ln.append(" · edge ", el("b",b.edge>=1?"pos":"neg",(b.edge>0?"+":"")+b.edge.toFixed(1)+"%")); }
+    else if(!b.posted) ln.textContent=b.book+" isn't posting this bet right now.";
+    else if(b.newLine) ln.textContent=b.book+" moved the line: now "+b.newLine+" at "+amer(b.newPrice)+" (scan "+amer(b.was)+").";
+    else ln.textContent=b.book+" has taken this bet down.";
+    box.append(ln); });
+  const v=liveVerdict(r); box.append(el("div","lvv "+v.cls,v.text));
+  const f=el("div","mu");
+  if(r.fair!=null) f.textContent="Pinnacle fair now "+amer(decToAmer(1/r.fair))+(r.walk!=null?" · bet down to "+amer(r.walk):"")+(r.fair2!=null?" · "+r.sharp2+" fair "+amer(decToAmer(1/r.fair2)):"");
+  else if(r.pinMissing) f.textContent="Pinnacle isn't posting this game right now.";
+  else if(r.pinLine) f.textContent="Pinnacle has moved off this line (now "+r.pinLine+").";
+  else f.textContent="Pinnacle's price for this bet can't be read right now.";
+  box.append(f);
+  const m=r.books[0], ago=ms=>{ const n=Math.round((r.at-ms)/60000); return n<1?"under a minute ago":n===1?"1 minute ago":n+" minutes ago"; };
+  box.append(el("div","mu","Checked "+azText(r.at)+(m&&m.upd?" · "+m.book+" price last changed "+ago(m.upd):"")+(r.rem!=null?" · "+Number(r.rem).toLocaleString("en-US")+" credits left":"")));
+  return box;
+}
+// after a check, the I placed it and Line moved forms start from the price you just saw at that book
+function liveFill(form,p,key,labelRe){
+  const r=liveRes[key]; if(!r||!r.books) return;
+  const lab=[...form.querySelectorAll("label")].find(l=>labelRe.test(l.textContent)), input=lab&&lab.querySelector("input"), sel=form.querySelector("select");
+  if(!input) return;
+  const set=()=>{ const title=sel&&(sel.value==="2"?p.book2:sel.value==="1"?p.book:sel.value)||p.book, b=r.books.find(x=>x.book===title);
+    if(b&&b.now!=null) input.value=String(b.now); };
+  set(); if(sel) sel.addEventListener("change",set);
 }
 function movedForm(p){
   const f=el("form","log"), has2=p.book2&&p.price2!=null, bookSel=el("select");
@@ -876,6 +1084,7 @@ function renderStatsView(){
     box.append(tableOf(edge.sections["By rule"],[["Rule","label"],["Picks","graded"],["Avg CLV","clv",1],["Units","units",1],["ROI","roi",1]],r=>new RegExp("^Rule "+(rule==="tg"?"B":rule)+"\\b").test(r.label))); }
   if(edge.sections["By sport"]){ const d=el("details"); d.append(el("summary",null,"By sport")); d.append(tableOf(edge.sections["By sport"],[["Sport","label"],["Picks","graded"],["Avg CLV","clv",1],["Units","units",1],["ROI","roi",1]])); box.append(d); }
   if(dash.moves.length) planView(box, m);
+  { const tb=el("div"); tb.id="timing"; box.append(tb); renderTiming(); }
   if(dash.moves.length){ const d=el("details"), now=Date.now(), rows=cashRows(dash,now); d.append(el("summary",null,"Cash per book"));
     d.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. Hidden here: Hard Rock"+(hiddenBook("theScore Bet",now)?" and theScore":"")+". Total counts the books shown."));
     d.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]],r=>r.total)); box.append(d); }
@@ -984,6 +1193,98 @@ function boostCalc(){
   lines.forEach(t=>out.append(el("p","sub",t)));
 }
 $("#t-boost").addEventListener("click",()=>{ renderBoost(); boostLoadPin(); });
+// ---- Stats: edge timing map (Sharp_Scan + Edge_Life, loaded when the Stats tab opens, at most every 15 min) ----
+let tmPicks=null, tmLife=null, tmAt=0, tmBusy=false, tmErr="", tmSel=null, tmMetric=store.get("tmMetric","n"), tmRule=store.get("tmRule","all"), tmSince=store.get("tmSince","all");
+const TM_METRICS={
+  n:{label:"Picks", val:s=>s.n, N:s=>s.n, cell:v=>String(v), full:v=>String(v)},
+  clv:{label:"Avg CLV", val:s=>s.clv, N:s=>s.clvN, cell:v=>(v>0?"+":"")+v.toFixed(1), full:v=>(v>0?"+":"")+v.toFixed(2)+"%"},
+  next:{label:"Still there next scan", val:s=>s.next, N:s=>s.nextN, cell:v=>String(Math.round(v)), full:v=>Math.round(v)+"%"},
+  gone:{label:"Gone by", val:s=>s.gone, N:s=>s.goneN, cell:v=>v<60?Math.round(v)+"m":Math.round(v/60)+"h", full:v=>tmMins(v)}
+};
+const statsOpen=()=>!$("#v-stats").classList.contains("hidden");
+function ensureTiming(force){
+  if(!mcp||tmBusy||(!force&&tmPicks&&Date.now()-tmAt<15*60e3)) return;
+  tmBusy=true;
+  Promise.all([get("Sharp_Scan!A2:X3000"),get("Edge_Life!A2:J3000")])
+    .then(([s,l])=>{ tmPicks=parsePicks(s); tmLife=parseLife(l); tmAt=Date.now(); tmErr=""; })
+    .catch(e=>{ tmErr=errText(e); })
+    .finally(()=>{ tmBusy=false; renderTiming(); });
+}
+$("#t-stats").addEventListener("click",()=>ensureTiming());
+function tmFill(key, s, max){
+  const m=TM_METRICS[key], v=m.val(s); if(v==null||!s.n) return "";
+  let a, col="var(--green)";
+  if(key==="n") a=max?v/max:0;
+  else if(key==="clv"){ a=Math.min(Math.abs(v)/4,1); if(v<0) col="#e0346a"; }
+  else if(key==="next") a=v/100;
+  else a=v<=30?0.06:Math.min(Math.log(v/30)/Math.log(24),1);
+  return "color-mix(in srgb, "+col+" "+Math.round(8+a*72)+"%, var(--card))";
+}
+function tmDetail(s, d, b){
+  const when=(d==="all"?"All days":TM_DAYS[d])+" · "+(b==="all"?"all times":TM_BLOCKS[b]);
+  if(!s.n) return when+": no picks logged then.";
+  let t=when+": "+s.n+(s.n===1?" pick":" picks")+(s.edge!=null?", avg edge "+s.edge.toFixed(1)+"%":"");
+  t+=s.clvN?", avg CLV "+(s.clv>0?"+":"")+s.clv.toFixed(2)+"% on "+s.clvN+" graded.":". None graded yet.";
+  if(s.nextN) t+=" "+Math.round(s.next)+"% were still there at the next scan ("+s.nextN+" checked again)";
+  if(s.goneN) t+=(s.nextN?", and the":" The")+" ones that disappeared were gone within "+tmMins(s.gone)+" (median).";
+  else if(s.nextN) t+=".";
+  if(s.n<10) t+=" Only a few picks, so read this lightly.";
+  return t;
+}
+function tmTakeaway(t){
+  const rows=t.rows.map((s,b)=>({...s,b})), big=rows.filter(s=>s.n>=15), out=[];
+  if(big.length){ const busy=big.reduce((x,y)=>y.n>x.n?y:x); out.push("Busiest: "+TM_BLOCKS[busy.b]+", "+Math.round(busy.n/t.all.n*100)+"% of picks"); }
+  const chk=rows.filter(s=>s.nextN>=15), lc=b=>TM_BLOCKS[b].replace(/^Before/,"before");
+  if(chk.length>1){ const fast=chk.reduce((x,y)=>y.next<x.next?y:x), slow=chk.reduce((x,y)=>y.next>x.next?y:x);
+    out.push("quickest to vanish: "+lc(fast.b)+" ("+Math.round(fast.next)+"% left by the next scan)");
+    out.push("longest lasting: "+lc(slow.b)+" ("+Math.round(slow.next)+"%)"); }
+  return out.length?out.join("; ")+".":"";
+}
+function renderTiming(){
+  const box=$("#timing"); if(!box) return; box.textContent="";
+  box.append(el("h2",null,"When edges show up"));
+  if(!tmPicks){ box.append(el("p","empty",tmErr||"Loading the timing map…")); if(!tmErr&&statsOpen()) ensureTiming(); return; }
+  if(!RULES[tmRule]) tmRule="all"; if(!["all","30","14"].includes(tmSince)) tmSince="all"; if(!TM_METRICS[tmMetric]) tmMetric="n";
+  const fromMs=tmSince==="all"?null:Date.now()-Number(tmSince)*864e5;
+  const t=timingMap(tmPicks,tmLife,tmRule==="all"?null:RULES[tmRule].test,fromMs);
+  const fl=el("div","filters");
+  const pick=(id,lbl,opts,cur,set)=>{ const l=el("label",null,lbl), s=el("select"); s.id=id;
+    opts.forEach(([v,x])=>{const o=el("option",null,x); o.value=v; s.append(o);}); s.value=cur;
+    s.onchange=()=>{ set(s.value); renderTiming(); const n=$("#"+id); if(n) n.focus(); }; l.append(s); return l; };
+  fl.append(pick("tm-rule","Which picks",Object.keys(RULES).map(k=>[k,RULES[k].name]),tmRule,v=>{tmRule=v; store.set("tmRule",v);}),
+    pick("tm-since","Since",[["all","First scan ("+(t.from?azText(t.from,true).split(",")[1].trim():"–")+")"],["30","Last 30 days"],["14","Last 14 days"]],tmSince,v=>{tmSince=v; store.set("tmSince",v);}));
+  box.append(el("p","sub","When scan picks were logged (Arizona time) and how long their price lasted. Tap a square for its numbers."));
+  const tk=tmTakeaway(t); if(tk) box.append(el("p","mu",tk.charAt(0).toUpperCase()+tk.slice(1)));
+  box.append(fl);
+  const bar=el("div","bar");
+  Object.keys(TM_METRICS).forEach(k=>{ const c=el("button","chip",TM_METRICS[k].label); c.id="tm-m-"+k; c.setAttribute("aria-pressed",String(k===tmMetric));
+    c.onclick=()=>{ tmMetric=k; store.set("tmMetric",k); renderTiming(); const n=$("#tm-m-"+k); if(n) n.focus(); }; bar.append(c); });
+  box.append(bar);
+  if(!t.all.n){ box.append(el("p","empty","No picks fit "+RULES[tmRule].name+" in that time frame.")); return; }
+  const M=TM_METRICS[tmMetric], sel=tmSel||{d:"all",b:"all"};
+  const maxCell=Math.max(1,...Object.values(t.cell).map(s=>s.n)), maxRow=Math.max(1,...t.rows.map(s=>s.n)), maxDay=Math.max(1,...t.days.map(s=>s.n));
+  const sq=(s,d,b,max)=>{ const td=el("td"), v=M.val(s), btn=el("button"), few=!s.n||M.N(s)<5;
+    btn.type="button"; btn.id="tm-"+d+"-"+b; if(few) btn.classList.add("few");
+    const i=el("i",null,v==null||!s.n?"":M.cell(v)); btn.append(i);
+    const f=tmFill(tmMetric,s,max); if(f) btn.style.background=f;
+    btn.setAttribute("aria-label",tmDetail(s,d,b)); btn.setAttribute("aria-pressed",String(sel.d===d&&sel.b===b));
+    btn.onclick=()=>{ tmSel={d,b}; renderTiming(); const n=$("#tm-"+d+"-"+b); if(n) n.focus(); };
+    td.append(btn); if(d==="all"||b==="all") td.className="tot"; return td; };
+  const g=el("table","tmg"), th=el("thead"), hr=el("tr");
+  hr.append(el("th"),...TM_DAYS.map(x=>el("th",null,x.slice(0,2))),el("th","tot","All")); th.append(hr); g.append(th);
+  const tb=el("tbody");
+  TM_BLOCKS.forEach((lbl,b)=>{ const tr=el("tr"); tr.append(el("td",null,lbl)); for(let d=0;d<7;d++) tr.append(sq(t.cell[d+"|"+b],d,b,maxCell)); tr.append(sq(t.rows[b],"all",b,maxRow)); tb.append(tr); });
+  const lr=el("tr"); lr.append(el("td",null,"All times")); for(let d=0;d<7;d++) lr.append(sq(t.days[d],d,"all",maxDay)); lr.append(sq(t.all,"all","all",1)); tb.append(lr);
+  g.append(tb); const gw=el("div","tm"); gw.append(g); box.append(gw);
+  const ss=sel.d==="all"&&sel.b==="all"?t.all:sel.d==="all"?t.rows[sel.b]:sel.b==="all"?t.days[sel.d]:t.cell[sel.d+"|"+sel.b];
+  box.append(el("div","tmd",tmDetail(ss||{n:0},sel.d,sel.b)));
+  box.append(el("p","sub",({n:"Darker squares had more picks.",clv:"Green is positive CLV, pink negative; darker is further from zero.",next:"Of picks the next scan checked again, the share it still found. Darker lasted better.",gone:"Median time until the first scan that no longer found the pick, so it runs long when the next scan is hours away, like overnight. Darker lasted longer."})[tmMetric]+" Faded squares have under 5 picks. Lifetimes start Nov 17; CLV counts graded picks only."));
+  const fmt=(s,k)=>{ const m=TM_METRICS[k], v=m.val(s); return v==null||!s.n?"–":m.full(v); };
+  const rowsOf=(list,names)=>list.map((s,i)=>({label:names[i],n:String(s.n),clv:fmt(s,"clv"),next:fmt(s,"next"),gone:fmt(s,"gone")}));
+  const cols=[["Time","label"],["Picks","n"],["Avg CLV","clv",1],["Next scan","next"],["Gone by","gone"]];
+  const d1=el("details"); d1.append(el("summary",null,"By time of day")); d1.append(tableOf(rowsOf(t.rows,TM_BLOCKS),cols)); box.append(d1);
+  const d2=el("details"); d2.append(el("summary",null,"By day of the week")); d2.append(tableOf(rowsOf(t.days,TM_DAYS),[["Day","label"]].concat(cols.slice(1)))); box.append(d2);
+}
 function renderAll(){ renderStats(); renderRules(); renderPicks(); renderOpen(); renderHistory(); renderAdd(); renderStatsView(); }
 const tabs={picks:"#v-picks",open:"#v-open",add:"#v-add",boost:"#v-boost",hist:"#v-hist",stats:"#v-stats"};
 Object.keys(tabs).forEach(k=>{$("#t-"+k).onclick=()=>{Object.keys(tabs).forEach(j=>{$(tabs[j]).classList.toggle("hidden",j!==k);$("#t-"+j).setAttribute("aria-selected",String(j===k));}); location.hash=k==="picks"?"":k;};});
