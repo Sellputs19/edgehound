@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EdgeHound</title>
-<meta name="claude:search" content="EdgeHound, a phone app for a sports betting tracker. It lists new sharp-scan picks that fit a chosen price rule, logs a placed bet to a Google Sheet in one tap, and settles open bets as win, loss, push or cash out. Its Stats tab maps which days and hours edges show up and how long they last. Looks like a clean medicine-box label with green and pink blocks. Also called a bet logger or wager tracker.">
+<meta name="claude:search" content="EdgeHound, a phone app for a sports betting tracker. It lists new sharp-scan picks that fit a chosen price rule, logs a placed bet to a Google Sheet in one tap, and settles open bets as win, loss, push or cash out. Its Stats tab maps which days and hours edges show up and how long they last, and a header button counts down to the next scheduled scan and opens the weekly scan schedule. Looks like a clean medicine-box label with green and pink blocks. Also called a bet logger or wager tracker.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -90,6 +90,13 @@ summary::-webkit-details-marker{display:none}summary::after{content:"▸";margin
 .tmg button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:-3px}
 .tmg button.few{opacity:.45}
 .tmd{margin:8px 0 4px;padding:10px 12px;border-radius:10px;background:var(--soft);font-size:14px}
+.nscan{display:flex;align-items:center;gap:6px;margin-top:10px;min-height:40px;padding:0 14px;border:0;border-radius:20px;background:rgba(255,255,255,.18);color:#fff;font:600 14px "Schibsted Grotesk",sans-serif;font-variant-numeric:tabular-nums;max-width:100%;text-align:left}
+.nscan b{font-weight:800}.nscan::after{content:"›";font-size:18px;margin-left:2px}
+.scl{display:grid;gap:6px;margin-bottom:10px}
+.scl div{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:10px;background:var(--soft);font-variant-numeric:tabular-nums}
+.scl div.past{opacity:.55}.scl div.nx{background:var(--green);color:#fff;font-weight:600}
+.scl small{font-size:13px}
+.wk{font-size:15px;line-height:1.55}
 @media(max-width:380px){nav button{font-size:14px}.big b{font-size:18px}th,td{padding:7px 5px}}
 @media(prefers-reduced-motion:no-preference){.card{transition:border-color .2s}}
 </style>
@@ -98,6 +105,7 @@ summary::-webkit-details-marker{display:none}summary::after{content:"▸";margin
 <header><div class="wrap">
 <h1>EdgeHound</h1>
 <div class="stats" id="stats"><span>Connecting to your sheet…</span></div>
+<button type="button" id="nextscan" class="nscan hidden" aria-label="Next scan. Open the scan schedule"></button>
 </div></header>
 <nav class="wrap" role="tablist">
 <button role="tab" id="t-picks" aria-selected="true">Picks</button>
@@ -137,12 +145,62 @@ summary::-webkit-details-marker{display:none}summary::after{content:"▸";margin
 <section id="v-boost" class="hidden"><div id="boost"><p class="empty">Loading…</p></div></section>
 <section id="v-hist" class="hidden"><div id="hist"><p class="empty">Loading…</p></div></section>
 <section id="v-stats" class="hidden"><div id="statsview"><p class="empty">Loading stats…</p></div></section>
+<section id="v-scans" class="hidden"><div id="scansview"><p class="empty">Loading the scan schedule…</p></div></section>
 <p class="foot" id="foot">Phone alerts still come from your scan on Telegram. This page reads and writes Betting Tracker Pro through your Google Sheets connection.</p>
 </main>
 <script>
 // ---- pure logic (tested in node) ----
 const SHEET = "1WdHYIVvUbK6dFLdC_XKzhQK9AlsawgkDNsa9qS7-kkQ";
 const AZ_OFFSET_H = -7;                 // Arizona has no daylight time
+// ---- scan schedule, read from the sheet's Schedule tab (Job | Days | Start times, Arizona time) ----
+const DAY_NAMES = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+function parseDays(t){
+  const s=String(t||"").toLowerCase(), out=new Set(), idx=w=>["sun","mon","tue","wed","thu","fri","sat"].indexOf(w.trim().slice(0,3));
+  if(/every\s*day|daily|all days/.test(s)) return new Set([0,1,2,3,4,5,6]);
+  s.split(/,|\+|&|\band\b/).forEach(part=>{
+    const p=part.trim(); if(!p) return;
+    if(/^weekdays?$/.test(p)){ [1,2,3,4,5].forEach(d=>out.add(d)); return; }
+    if(/^weekends?$/.test(p)){ out.add(0); out.add(6); return; }
+    const r=p.split(/\s*(?:-|–|to)\s*/);
+    if(r.length===2){ let a=idx(r[0]), b=idx(r[1]); if(a<0||b<0) return; for(let i=0;i<7;i++){ out.add(a); if(a===b) break; a=(a+1)%7; } return; }
+    const d=idx(p); if(d>=0) out.add(d);
+  });
+  return out;
+}
+function parseTimes(t){
+  const out=[]; String(t||"").replace(/(\d{1,2}):(\d{2})\s*([ap])\.?\s*m\b/gi,(_,h,m,ap)=>{ let H=(+h)%12; if(/p/i.test(ap)) H+=12; out.push(H*60+(+m)); return _; });
+  return out;
+}
+// Sharp scan rows, plus the daily models run (it includes one sharp scan); other rows are shown as text only
+function parseSchedule(v){
+  const out={slots:[],others:[]};
+  (v||[]).forEach(r=>{
+    const job=cell(r,0), days=cell(r,1), times=cell(r,2); if(!job||!times||/^job$/i.test(job)) return;
+    const scan=/sharp\s*scan/i.test(job), daily=/daily\s*models/i.test(job);
+    if(scan||daily){ const ds=parseDays(days), ms=parseTimes(times); ds.forEach(d=>ms.forEach(m=>out.slots.push({d,m,daily}))); }
+    else out.others.push({job,days,times});
+  });
+  return out;
+}
+function daySlots(s,d){ const by={}; s.slots.filter(x=>x.d===d).forEach(x=>{ by[x.m]=by[x.m]||{m:x.m,daily:false}; if(x.daily) by[x.m].daily=true; }); return Object.values(by).sort((a,b)=>a.m-b.m); }
+function minText(m){ const h=Math.floor(m/60), mm=m%60; return ((h+11)%12+1)+":"+String(mm).padStart(2,"0")+(h<12?" AM":" PM"); }
+function azDayStart(ms){ const a=new Date(ms+AZ_OFFSET_H*3600e3); return {ms:Date.UTC(a.getUTCFullYear(),a.getUTCMonth(),a.getUTCDate())-AZ_OFFSET_H*3600e3, d:a.getUTCDay()}; }
+// the next and the last scheduled scan around time `now`, as {ms, m, d, daily}
+function scanAround(s,now){
+  if(!s||!s.slots.length) return {next:null,last:null};
+  const t=azDayStart(now); let next=null, last=null;
+  for(let k=0;k<8&&!next;k++){ const d=(t.d+k)%7, base=t.ms+k*864e5; for(const x of daySlots(s,d)){ const ms=base+x.m*6e4; if(ms>now){ next={ms,m:x.m,d,daily:x.daily}; break; } } }
+  for(let k=0;k<8&&!last;k++){ const d=(t.d-k+70)%7, base=t.ms-k*864e5, l=daySlots(s,d); for(let i=l.length-1;i>=0;i--){ const ms=base+l[i].m*6e4; if(ms<=now){ last={ms,m:l[i].m,d,daily:l[i].daily}; break; } } }
+  return {next,last};
+}
+function untilText(ms){ const mins=Math.ceil(ms/6e4); if(mins<=1) return "in under a minute"; if(mins<60) return "in "+mins+" min"; const h=Math.floor(mins/60), m=mins%60; return h>=24?"in "+Math.floor(h/24)+" d "+(h%24)+" h":"in "+h+" h "+String(m).padStart(2,"0")+" min"; }
+// group days with the same scan times (Mon–Fri usually share a list)
+function weekGroups(s){
+  const order=[1,2,3,4,5,6,0], g=[];
+  order.forEach(d=>{ const l=daySlots(s,d), key=l.map(x=>x.m+(x.daily?"d":"")).join(","), prev=g[g.length-1];
+    if(prev&&prev.key===key&&order.indexOf(prev.days[prev.days.length-1])===order.indexOf(d)-1) prev.days.push(d); else g.push({key,days:[d],list:l}); });
+  return g.map(x=>({label:x.days.length>2?DAY_NAMES[x.days[0]].slice(0,3)+"–"+DAY_NAMES[x.days[x.days.length-1]].slice(0,3):x.days.map(d=>x.days.length>1?DAY_NAMES[d].slice(0,3):DAY_NAMES[d]).join(" + "),list:x.list}));
+}
 const SC = {logged:0,sport:1,gdate:2,matchup:3,market:4,sel:5,book:6,price:7,fair:8,edge:9,result:13,close:11,clv:12,event:15,start:16,line:17,side:18,placed:19,book2:20,price2:21,edge2:22,placed2:23};
 // what the live scan sends to Telegram (scan.py: NOTIFY_MIN/MAX_PRICE, SPREAD_ALERTS=True since Dec 20, NOTIFY_HOURS=36, ALERT_BOOK_OFF_FROM; every logged pick already has 1.5%+ edge at an allowed book)
 const TG_OFF = {"theScore Bet": Date.UTC(2026,11,21,1,0)};   // Sun Dec 20, 6 PM Arizona
@@ -545,7 +603,7 @@ if(typeof module!=="undefined") module.exports={suggestedStake,sportName,sportLi
 {
 const $=s=>document.querySelector(s), el=(t,c,txt)=>{const e=document.createElement(t); if(c) e.className=c; if(txt!=null) e.textContent=txt; return e;};
 const store={get(k,d){try{const v=localStorage.getItem("btp."+k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem("btp."+k,JSON.stringify(v));}catch(e){}}};
-let dash=null, edge=null, statsErr="";
+let dash=null, edge=null, statsErr="", sched=null, schedErr="", schedKey="";
 let skips={}, skipForm=null, mcp=null, unit=75, bankroll=null, picks=[], scanRaw=[], wagers=[], wFirst=2, lastRow=1, rule=store.get("rule","tg"), openForm=null, busy=false;
 const seenBefore=store.get("seen",0);
 
@@ -579,7 +637,9 @@ async function load(){
     wFirst=2; // History's time frames reach back to the first Wagers row
     wagers=parseWagers(await get(`Wagers!A${wFirst}:AA${lastRow}`),wFirst);
     try{ skips=parseSkips(await get("Skips!A2:N1000")); }catch(e){ skips={}; }
+    const schP=get("Schedule!A1:C30").then(v=>({v}),e=>({e}));
     try{ const [dv,ev]=await Promise.all([get("Dashboard!A1:L45"),get("Edge!A1:H60")]); dash=parseDashboard(dv); edge=parseEdge(ev); statsErr=""; }catch(e){ statsErr=errText(e); }
+    { const sr=await schP; if(sr.e) schedErr=errText(sr.e); else { sched=parseSchedule(sr.v); schedErr=""; } }
     renderAll(); store.set("seen",Date.now());
   }catch(e){ status(errText(e)); renderStats(); }
 }
@@ -1321,10 +1381,57 @@ function renderTiming(){
   const d1=el("details"); d1.append(el("summary",null,"By time of day")); d1.append(tableOf(rowsOf(t.rows,TM_BLOCKS),cols)); box.append(d1);
   const d2=el("details"); d2.append(el("summary",null,"By day of the week")); d2.append(tableOf(rowsOf(t.days,TM_DAYS),[["Day","label"]].concat(cols.slice(1)))); box.append(d2);
 }
-function renderAll(){ renderStats(); renderRules(); renderPicks(); renderOpen(); renderHistory(); renderAdd(); renderStatsView(); }
-const tabs={picks:"#v-picks",open:"#v-open",add:"#v-add",boost:"#v-boost",hist:"#v-hist",stats:"#v-stats"};
-Object.keys(tabs).forEach(k=>{$("#t-"+k).onclick=()=>{Object.keys(tabs).forEach(j=>{$(tabs[j]).classList.toggle("hidden",j!==k);$("#t-"+j).setAttribute("aria-selected",String(j===k));}); location.hash=k==="picks"?"":k;};});
-if(location.hash==="#open") $("#t-open").click(); else if(location.hash==="#add") $("#t-add").click(); else if(location.hash==="#stats") $("#t-stats").click(); else if(location.hash==="#hist") $("#t-hist").click(); else if(location.hash==="#boost") $("#t-boost").click();
+function renderNextScan(){
+  const b=$("#nextscan"); if(!sched||!sched.slots.length){ b.classList.add("hidden"); return; }
+  const now=Date.now(), {next,last}=scanAround(sched,now); b.classList.remove("hidden"); b.textContent="";
+  if(last&&now-last.ms<4*6e4) b.append("Scan started ",el("b",null,minText(last.m)),next?" · next "+minText(next.m):"");
+  else if(next) b.append("Next scan ",el("b",null,minText(next.m)),(azDayStart(next.ms).ms!==azDayStart(now).ms?" "+DAY_NAMES[next.d].slice(0,3):"")+" · "+untilText(next.ms-now));
+  else b.append("Scan schedule");
+}
+function renderScans(){
+  const box=$("#scansview"); box.textContent="";
+  if(!sched){ box.append(el("p","empty",schedErr||"Loading the scan schedule…")); return; }
+  if(!sched.slots.length){ box.append(el("p","empty","I couldn't find any Sharp scan times on the Schedule tab of your sheet.")); return; }
+  const now=Date.now(), {next,last}=scanAround(sched,now), today=azDayStart(now), list=daySlots(sched,today.d);
+  schedKey=(next?next.ms:"")+"|"+(last?last.ms:"");
+  const big=el("div","big"), tile=(k,v,s,id)=>{ const d=el("div"), bb=el("b",null,v); if(id) bb.id=id; d.append(el("small",null,k),bb); const sm=el("small",null,s); if(id) sm.id=id+"-s"; d.append(sm); big.append(d); };
+  tile("Next scan",next?minText(next.m):"–",next?(azDayStart(next.ms).ms!==today.ms?DAY_NAMES[next.d]+", ":"")+untilText(next.ms-now):"","sc-next");
+  const h=dash&&dash.health.find(x=>/sharp\s*scan/i.test(x.job));
+  tile("Last scan wrote",h&&h.last?h.last.replace(/^[A-Za-z]{3}\s+/,""):"–",h?(h.ago?h.ago+" h ago · ":"")+(h.status||""):"from Dashboard");
+  const left=list.filter(x=>today.ms+x.m*6e4>now).length;
+  tile("Left today",String(left),"of "+list.length+" on "+DAY_NAMES[today.d]);
+  box.append(big);
+  box.append(el("h2",null,"Today, "+DAY_NAMES[today.d]));
+  const ul=el("div","scl");
+  list.forEach(x=>{ const ms=today.ms+x.m*6e4, row=el("div"), isNext=next&&next.ms===ms, past=ms<=now;
+    if(isNext) row.className="nx"; else if(past) row.className="past";
+    const l=el("span",null,minText(x.m)); if(x.daily) l.append(el("small",null," with daily models"));
+    row.append(l, el("small",null,isNext?untilText(ms-now):past?(last&&last.ms===ms&&now-ms<4*6e4?"Started":"Passed"):"Later")); ul.append(row); });
+  if(!list.length) ul.append(el("p","empty","No scans today."));
+  box.append(ul);
+  box.append(el("h2",null,"Every week"));
+  weekGroups(sched).forEach(g=>{ const c=el("div","card"), t=el("div","top"); t.append(el("span","tag",g.label), el("span",null,g.list.length+(g.list.length===1?" scan":" scans")));
+    c.append(t, el("div","wk",g.list.map(x=>minText(x.m)+(x.daily?" (daily models)":"")).join(", ")||"No scans")); box.append(c); });
+  if(sched.others.length){ box.append(el("h2",null,"Other runs"));
+    const o=el("div","scl"); sched.others.forEach(x=>{ const r=el("div"), l=el("span"); l.append(el("b",null,x.job)," · "+x.days); r.style.display="grid"; r.style.gap="2px"; r.append(l, el("small",null,x.times)); o.append(r); }); box.append(o); }
+  box.append(el("p","sub","Arizona time, read from the Schedule tab of your sheet, so a change there shows up here after the next refresh. Each time is when the timer starts the scan; new picks usually land a minute or two later. The 7:07 AM daily models run also does one scan."));
+}
+function tickScans(){
+  renderNextScan();
+  if(!sched||$("#v-scans").classList.contains("hidden")) return;
+  const {next,last}=scanAround(sched,Date.now());
+  if((next?next.ms:"")+"|"+(last?last.ms:"")!==schedKey){ renderScans(); return; }
+  const s=$("#sc-next-s"); if(s&&next) s.textContent=(azDayStart(next.ms).ms!==azDayStart(Date.now()).ms?DAY_NAMES[next.d]+", ":"")+untilText(next.ms-Date.now());
+  const n=document.querySelector("#scansview .scl .nx > small"); if(n&&next) n.textContent=untilText(next.ms-Date.now());
+}
+function renderAll(){ renderStats(); renderRules(); renderPicks(); renderOpen(); renderHistory(); renderAdd(); renderStatsView(); renderNextScan(); renderScans(); }
+const tabs={picks:"#v-picks",open:"#v-open",add:"#v-add",boost:"#v-boost",hist:"#v-hist",stats:"#v-stats",scans:"#v-scans"};
+function showView(k){ Object.keys(tabs).forEach(j=>{ $(tabs[j]).classList.toggle("hidden",j!==k); const t=$("#t-"+j); if(t) t.setAttribute("aria-selected",String(j===k)); }); location.hash=k==="picks"?"":k; }
+Object.keys(tabs).forEach(k=>{ const t=$("#t-"+k); if(t) t.onclick=()=>showView(k); });
+$("#nextscan").onclick=()=>{ showView("scans"); renderScans(); window.scrollTo(0,0); };
+setInterval(()=>{ if(!document.hidden) tickScans(); },15000);
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden) tickScans(); });
+if(location.hash==="#scans") showView("scans"); else if(location.hash==="#open") $("#t-open").click(); else if(location.hash==="#add") $("#t-add").click(); else if(location.hash==="#stats") $("#t-stats").click(); else if(location.hash==="#hist") $("#t-hist").click(); else if(location.hash==="#boost") $("#t-boost").click();
 renderRules(); renderAdd();
 (window.claude?window.claude.use("mcp"):Promise.resolve(null)).then(m=>{
   if(!m){ status("This page needs your Google Sheets connection, which only works when you open it on claude.ai while signed in."); $("#stats").textContent="Not connected"; return; }
