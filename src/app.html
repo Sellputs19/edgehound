@@ -117,6 +117,8 @@ summary::-webkit-details-marker{display:none}summary::after{content:"▸";margin
 <section id="v-add" class="hidden">
 <p class="mu">For a bet that didn't come from the scan. It goes on Wagers as Pending, under User.</p>
 <form class="log" id="addform">
+<label class="full">Find the game on Pinnacle (optional)<input id="a-q" autocomplete="off" placeholder="Team name, like Raiders"></label>
+<div class="full" id="a-res"></div>
 <label class="full">Matchup<input name="matchup" required placeholder="Away @ Home"></label>
 <label class="full">Selection<input name="sel" required></label>
 <label>Book<select name="book"></select></label>
@@ -967,6 +969,48 @@ async function settle(w,res,msg,row){
     status(w.sel+" marked "+res+".",true); busy=false; await load();
   }catch(e){ msg.textContent=errText(e); [...row.children].forEach(b=>b.disabled=false); busy=false; }
 }
+// ---- Other bet: fill the form from a game on Pinnacle_Lines (same list the Boost tab searches; no Odds API credits) ----
+let addGame=null, addSide=null;
+// Pinnacle_Lines start ("Sun Dec 20 02:05 PM", Arizona time, no year) as a datetime-local value; a January game seen in December is next year
+function pinStartLocal(s, nowMs){
+  const m=String(s||"").match(/([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{1,2}):(\d{2})\s*([AP]M)/i); if(!m) return "";
+  const mo=["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].indexOf(m[1].toLowerCase()); if(mo<0) return "";
+  const now=new Date(nowMs+AZ_OFFSET_H*3600e3); let y=now.getUTCFullYear(); if(now.getUTCMonth()===11&&mo===0) y++; if(now.getUTCMonth()===0&&mo===11) y--;
+  let h=+m[3]%12; if(m[5].toUpperCase()==="PM") h+=12; const p=n=>String(n).padStart(2,"0");
+  return y+"-"+p(mo+1)+"-"+p(+m[2])+"T"+p(h)+":"+m[4];
+}
+function pinRowLine(r){ if(r.market==="Moneyline") return 0; const m=String(r.sel).match(/([+-]?\d+(?:\.\d+)?)$/); return m?Number(m[1]):0; }
+function addSearch(){
+  const res=$("#a-res"), f=$("#addform"); if(!res||!f) return; res.textContent=""; const E=f.elements;
+  const btn=(title,sub,on)=>{ const b=el("button","btn alt"); b.type="button"; b.style.cssText="width:100%;text-align:left;margin-top:6px;padding:8px 12px;height:auto;display:block"; b.append(el("b",null,title)); if(sub) b.append(el("div","mu",sub)); b.onclick=on; return b; };
+  if(addGame){
+    const rows=(boostPinRows||[]).filter(r=>r.matchup===addGame.matchup&&r.start===addGame.start), ord={Moneyline:0,Spread:1,Total:2};
+    rows.sort((a,b)=>(ord[a.market]??9)-(ord[b.market]??9));
+    res.append(el("p","sub","Filled in the game. Tap your side to fill Selection, Bet type and Line, or type them yourself."));
+    rows.forEach(r=>{ const k=r.market+"|"+r.sel, b=btn(r.sel+" · "+r.market,"Pinnacle "+amer(r.pin)+", fair "+amer(decToAmer(1/r.fair)),()=>{
+      addSide=k; E.sel.value=cleanSel(r.sel,r.market); E.market.value=r.market; E.line.value=pinRowLine(r); addSearch(); E.odds.focus(); });
+      b.setAttribute("aria-pressed",String(addSide===k)); if(addSide===k){ b.style.borderColor="var(--gdeep)"; b.style.borderWidth="2px"; } res.append(b); });
+    if(addSide){ const r=rows.find(x=>x.market+"|"+x.sel===addSide); if(r){ const w=walkAway(r.fair);
+      res.append(el("p","ok","Any price better than "+amer(decToAmer(1/r.fair))+" beats Pinnacle"+(w!=null?"; "+amer(w)+" or better is a 1% edge":"")+". Enter your odds and book.")); } }
+    const again=el("button","btn alt","Different game"); again.type="button"; again.style.marginTop="8px";
+    again.onclick=()=>{ addGame=null; addSide=null; const q=$("#a-q"); addSearch(); if(q) q.focus(); }; res.append(again);
+    return;
+  }
+  const q=$("#a-q").value.trim(); if(!q) return;
+  if(boostPinErr){ res.append(el("p","msg",boostPinErr)); return; }
+  if(!boostPinRows){ res.append(el("p","sub",mcp?"Loading Pinnacle prices…":"Pinnacle prices need your Google Sheets connection.")); if(mcp){ boostLoadPin(); setTimeout(addSearch,800); } return; }
+  const seen={}, games=[];
+  boostPinFind(boostPinRows,q,400).forEach(r=>{ const k=r.matchup+"|"+r.start; if(!seen[k]&&games.length<8){ seen[k]=1; games.push(r); } });
+  if(!games.length){ res.append(el("p","sub","No game on Pinnacle_Lines matches that. It has games from the last scan; you can type the bet in below.")); return; }
+  games.forEach(r=>res.append(btn(r.matchup,tag(r.sport)+" · "+r.start,()=>{
+    addGame={matchup:r.matchup,start:r.start}; addSide=null;
+    E.matchup.value=r.matchup; E.sport.value=wagerSport(r.sport); const st=pinStartLocal(r.start,Date.now()); if(st) E.start.value=st;
+    addSearch(); })));
+}
+$("#a-q").addEventListener("input",()=>{ addGame=null; addSide=null; addSearch(); });
+$("#a-q").addEventListener("focus",()=>boostLoadPin());
+$("#a-q").addEventListener("keydown",e=>{ if(e.key==="Enter") e.preventDefault(); });
+$("#addform").addEventListener("reset",()=>{ addGame=null; addSide=null; setTimeout(addSearch,0); });
 function renderAdd(){
   const f=$("#addform");
   if(!f.querySelector(".sgn")){ addSign(f.elements.odds); addSign(f.elements.line); }
