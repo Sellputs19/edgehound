@@ -1,0 +1,16 @@
+{
+  "name": "EdgeHound",
+  "short_name": "EdgeHound",
+  "description": "Sharp picks, one-tap bet logging and your edge, from Betting Tracker Pro.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#004d30",
+  "theme_color": "#00a86b",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

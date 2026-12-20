@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Build EdgeHound's index.html from the Claude version of the app.
+
+src/app.html is an exact copy of the Bet Tracker Pro page on claude.ai.
+This script adds what EdgeHound needs to run on its own and changes nothing else:
+  - the install files (manifest, icons, theme color) in <head>
+  - eh.js, which stands in for Claude's Google Sheets connection, before the app's own scripts
+  - the EdgeHound name in the tab title, the header and the footer note
+
+To bring in later changes to the Claude version: copy its page over src/app.html,
+run `python3 build.py`, and push. If a step below can't find its spot, the build stops
+instead of shipping a half-changed app.
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+src = (ROOT / "src" / "app.html").read_text(encoding="utf-8")
+
+HEAD = """<meta name="theme-color" content="#00a86b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="EdgeHound">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="48x48" href="icons/favicon-48.png">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script src="eh.js"></script>"""
+
+FOOT = ('<p class="foot" id="foot">EdgeHound reads and writes Betting Tracker Pro through your own '
+        'Google script. Phone alerts still come from your scan on Telegram.</p>')
+
+steps = [
+    ("title", r"<title>[^<]*</title>", "<title>EdgeHound</title>"),
+    ("search meta", r'<meta name="claude:search"[^>]*>\s*', ""),
+    ("head tags", r'(<meta name="viewport"[^>]*>)', r"\1\n" + HEAD.replace("\\", "\\\\")),
+    ("header name", r"<h1>[^<]*</h1>", "<h1>EdgeHound</h1>"),
+    ("footer note", r'<p class="foot" id="foot">.*?</p>', FOOT),
+]
+
+out = src
+for name, pat, rep in steps:
+    out, n = re.subn(pat, rep, out, count=1, flags=re.S)
+    if n != 1 and name != "search meta":
+        sys.exit(f"build stopped: couldn't find the {name} in src/app.html")
+
+if "window.claude" not in out or 'use("mcp")' not in out:
+    sys.exit("build stopped: the app no longer starts its sheet connection with claude.use(\"mcp\"); eh.js needs updating")
+
+(ROOT / "index.html").write_text(out, encoding="utf-8")
+print(f"index.html built ({len(out):,} bytes)")
