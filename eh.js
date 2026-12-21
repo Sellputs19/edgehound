@@ -5,6 +5,7 @@
 (function () {
   "use strict";
   var KEY = "eh.conn";
+  var SHEET_ID = "1WdHYIVvUbK6dFLdC_XKzhQK9AlsawgkDNsa9qS7-kkQ";   // Betting Tracker Pro (your script only opens this one)
   var conn = null;
   try { conn = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { conn = null; }
   // a connection handed over from another device by scan code: #c=<base64url of {u,k}>; it never reaches any server
@@ -30,7 +31,7 @@
   async function post(c, tool, input) {
     var r;
     try { r = await fetch(c.url, { method: "POST", body: JSON.stringify({ key: c.key, tool: tool, input: input }) }); }
-    catch (e) { throw { message: "couldn't reach your Google script. Check your signal and tap Refresh." }; }
+    catch (e) { throw { message: "couldn't reach your Google script. Check your signal and tap Refresh.", code: "offline" }; }
     var p;
     try { p = await r.json(); }
     catch (e) { throw { message: "your Google script sent back something unexpected. Check its web address under Connection." }; }
@@ -42,7 +43,13 @@
   var queue = [], timer = null;
   function flush() {
     timer = null;
-    var batch = queue; queue = [];
+    var all = queue; queue = [];
+    // one request per sheet, so a read is never sent to the wrong spreadsheet
+    var bySheet = {};
+    all.forEach(function (b) { var k = String(b.input.spreadsheetId); (bySheet[k] = bySheet[k] || []).push(b); });
+    Object.keys(bySheet).forEach(function (k) { flushOne(bySheet[k]); });
+  }
+  function flushOne(batch) {
     if (!batch.length) return;
     if (batch.length === 1) {
       var one = batch[0];
@@ -71,6 +78,22 @@
         });
       }
       return post(conn, tool, input).then(function (p) { return { payload: p }; });
+    },
+    // version 2 of your Google script saves a whole change in one locked step (see EdgeHound.gs, tx_)
+    version: (function () { var v = Number(localStorage.getItem("eh.ver")); return v > 0 ? v : 0; })(),
+    hello: function () {
+      if (!conn) return Promise.resolve(0);
+      return post(conn, "hello", { spreadsheetId: SHEET_ID }).then(function (p) { return Number(p.version) || 1; }, function (e) {
+        if (e && e.message === "EdgeHound can't do that.") return 1;   // the version 1 script
+        throw e;
+      }).then(function (v) { mcp.version = v; try { localStorage.setItem("eh.ver", String(v)); } catch (e) {} return v; });
+    },
+    tx: function (input) {
+      if (!conn) return Promise.reject({ message: "EdgeHound isn't connected yet. Tap Connection." });
+      return post(conn, "tx", input).catch(function (e) {
+        if (e && e.message === "EdgeHound can't do that.") { mcp.version = 1; try { localStorage.setItem("eh.ver", "1"); } catch (x) {} throw { message: e.message, code: "no_tx" }; }
+        throw e;
+      });
     }
   };
 
@@ -136,7 +159,7 @@
       if (c.key.length < 20) { msg.className = "err"; msg.textContent = "Paste the whole private key from the script's log."; return; }
       save.disabled = true; msg.className = ""; msg.textContent = "Checking your sheet…";
       try {
-        await post(c, "get_values", { spreadsheetId: "1WdHYIVvUbK6dFLdC_XKzhQK9AlsawgkDNsa9qS7-kkQ", range: "Dashboard!F26" });
+        await post(c, "get_values", { spreadsheetId: SHEET_ID, range: "Dashboard!F26" });
         try { localStorage.setItem(KEY, JSON.stringify(c)); } catch (e) {}
         var first = !conn; conn = c;
         msg.className = "good"; msg.textContent = "Connected.";

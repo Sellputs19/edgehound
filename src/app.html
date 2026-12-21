@@ -100,6 +100,14 @@ summary::-webkit-details-marker{display:none}summary::after{content:"▸";margin
 /* Money view: deposit and withdrawal lines */
 .mvg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .card.mv.off{opacity:.6}
+/* stake note, waiting saves, freshness */
+.why{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:0 10px;margin:-6px 0;border-radius:18px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font:15px "Schibsted Grotesk",sans-serif}
+.why b{font-size:22px}.why::after{content:"ⓘ";font-size:14px;color:var(--mute)}
+.why[aria-expanded=true]{background:var(--soft)}
+.qbox{margin:8px 0;padding:10px 12px;border-radius:10px;border:1.5px dashed var(--gdeep);background:var(--card);font-size:14px;display:grid;gap:6px}
+.qbox .qi{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px}
+.stats .fresh{font-size:13px;opacity:.9;align-self:center}
+.wait{color:var(--gdeep);font-weight:600;margin-top:6px}
 @media(max-width:380px){nav button{font-size:14px}.big b{font-size:18px}th,td{padding:7px 5px}}
 @media(prefers-reduced-motion:no-preference){.card{transition:border-color .2s}}
 </style>
@@ -120,6 +128,7 @@ summary::-webkit-details-marker{display:none}summary::after{content:"▸";margin
 </nav>
 <main class="wrap">
 <div id="status"></div>
+<div id="queue"></div>
 <section id="v-picks">
 <div class="bar" id="rules"></div>
 <div id="picks"><p class="empty">Loading picks…</p></div>
@@ -616,7 +625,7 @@ function parseCashflow(values, firstRow){ // rows of A:D starting at firstRow; b
   (values||[]).forEach((r,i)=>{ const row=firstRow+i, a=r&&r[0]!=null?String(r[0]).trim():"", b=r&&r[1]!=null?String(r[1]).trim():"", c=r&&r[2]!=null?String(r[2]).trim():"", d=r&&r[3]!=null?String(r[3]).trim():"";
     if(!(a||b||c||d)) return; out.last=row;
     const type=cfType(b), amt=num(d); if(!type||amt==null) return;
-    out.entries.push({row, date:a, day:dateSerial(a), type, book:cfBook(c), amt:Math.round(amt*100)/100}); });
+    out.entries.push({row, date:a, day:dateSerial(a), type, book:cfBook(c), amt:Math.round(amt*100)/100, raw:[a,b,c,d]}); });
   return out;
 }
 // the rows a batch writes: only ticked lines with a type, book and amount over 0
@@ -640,7 +649,63 @@ function cfTotals(entries){
   const r2=n=>Math.round(n*100)/100;
   return {books:Object.values(by).map(x=>({...x,dep:r2(x.dep),wd:r2(x.wd),net:r2(x.dep-x.wd)})), dep:r2(t.dep), wd:r2(t.wd), net:r2(t.dep-t.wd)};
 }
-if(typeof module!=="undefined") module.exports={parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
+
+// ---- saving one whole change ("tx"): your EdgeHound script (version 2) does it in one locked step; anywhere else the same steps run one by one ----
+// {r} is the next empty row (append), {rEnd} the last of several new rows, {f} the row that find matched
+function txFill(t, r, rEnd, f){ return String(t).replace(/\{rEnd\}/g,String(rEnd)).replace(/\{r\}/g,String(r)).replace(/\{f\}/g,String(f)); }
+function txNeeds(t, r, f){ t=String(t); return (/\{r(End)?\}/.test(t)&&r==null)||(/\{f\}/.test(t)&&f==null); }
+function txLast(values, first){ let last=first-1; (values||[]).forEach((row,i)=>{ if((row||[]).some(c=>String(c==null?"":c).trim()!=="")) last=first+i; }); return last; }
+function txFind(values, first, match){ for(let i=0;i<(values||[]).length;i++){ const r=values[i]||[]; if((match||[]).every(m=>String(r[m[0]]==null?"":r[m[0]])===String(m[1]))) return first+i; } return null; }
+function txCheck(values, c){ const r=(values||[])[0]||[], v=r[c.col||0]; return (c.is||[]).map(String).includes(String(v==null?"":v).trim()); }
+function txId(){ const c=typeof crypto!=="undefined"&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2); return c.replace(/-/g,""); }
+function hashStr(t){ let h=5381; t=String(t); for(let i=0;i<t.length;i++) h=((h<<5)+h+t.charCodeAt(i))|0; return (h>>>0).toString(36); }
+// changes saved on this phone while there was no signal
+function qFor(q, kind, key){ return (q||[]).filter(x=>x.kind===kind&&x.key===key); }
+// money with cents only when there are cents ($25, $12.50), never floating-point noise like $15.200000000000001
+function m2(n){ n=Math.round((Number(n)||0)*100)/100; return (n<0?"-$":"$")+(Number.isInteger(n)?String(Math.abs(n)):Math.abs(n).toFixed(2)); }
+function agoText(ms, nowMs){ const m=Math.floor((nowMs-ms)/60000); if(m<1) return "just now"; if(m<60) return m+" min ago"; const h=Math.floor(m/60); return h<24?h+(h===1?" hr ago":" hrs ago"):Math.floor(h/24)+(h<48?" day ago":" days ago"); }
+
+// the suggested stake, step by step (same numbers as suggestedStake)
+function stakeWhy(price, edgePct, bank, cap){
+  const stake=suggestedStake(price,edgePct,bank,cap); if(stake==null) return null;
+  const b=toDec(price)-1, raw=bank*0.5*edgePct/100/b;
+  return {stake, raw:Math.round(raw*100)/100, b:Math.round(b*1000)/1000, bank, edge:edgePct, cap, capped:raw>=cap, floored:raw<2.5};
+}
+
+// ---- bonus bets: what each book gave you (Bonus_Bets tab: Date received | Sportsbook | Amount | Expires | Note) against the bonus part of your stakes on Wagers ----
+const BONUS_TAB="Bonus_Bets", BONUS_HEAD=["Date received","Sportsbook","Amount","Expires","Note"], BONUS_MAX=500;
+function parseBonusCredits(values, firstRow){ // rows of A:E starting at firstRow
+  const out=[];
+  (values||[]).forEach((r,i)=>{ const c=k=>r&&r[k]!=null?String(r[k]).trim():"", day=dateSerial(c(0)), amt=cfAmt(c(2)), book=c(1);
+    if(day==null||amt==null||!book) return;
+    out.push({row:firstRow+i, day, book:wagerBook(book), key:bookKey(book), amt, exp:c(3)?dateSerial(c(3)):null, note:c(4), raw:[c(0),c(1),c(2)]}); });
+  return out;
+}
+// bonus part of your stakes by book, every bet on Wagers
+function bonusUsed(wagers){
+  const by={}; (wagers||[]).forEach(w=>{ if(!(w.bonus>0)) return; const k=bookKey(w.book); by[k]=by[k]||{key:k,book:wagerBook(w.book),amt:0,n:0}; by[k].amt+=w.bonus; by[k].n++; });
+  return Object.values(by).map(x=>({...x,amt:Math.round(x.amt*100)/100})).sort((a,b)=>b.amt-a.amt);
+}
+// what's left per book: bets from the day of a book's first bonus entry on use up its bonus bets, the soonest to expire first.
+// What expired unused is counted apart; bonus used past what you entered shows as "unmatched".
+function bonusBalances(credits, wagers, today){
+  const r2=n=>Math.round(n*100)/100, keys=[...new Set((credits||[]).map(c=>c.key))];
+  return keys.map(k=>{
+    const cs=credits.filter(c=>c.key===k).sort((a,b)=>a.day-b.day||a.row-b.row).map(c=>({...c,left:c.amt})), start=cs[0].day;
+    const uses=(wagers||[]).filter(w=>bookKey(w.book)===k&&w.bonus>0&&w.day!=null&&w.day>=start).sort((a,b)=>a.day-b.day||a.row-b.row);
+    let used=0, over=0;
+    uses.forEach(w=>{ let need=w.bonus; used+=need;
+      cs.filter(c=>c.day<=w.day&&c.left>0.004&&(c.exp==null||c.exp>=w.day)).sort((a,b)=>(a.exp==null?1e9:a.exp)-(b.exp==null?1e9:b.exp)||a.day-b.day)
+        .forEach(c=>{ const t=Math.min(c.left,need); c.left-=t; need-=t; });
+      over+=need; });
+    const live=cs.filter(c=>c.left>0.004&&(c.exp==null||c.exp>=today)), gone=cs.filter(c=>c.left>0.004&&c.exp!=null&&c.exp<today);
+    const next=live.filter(c=>c.exp!=null).sort((a,b)=>a.exp-b.exp)[0];
+    return {key:k, book:cs[0].book, since:start, got:r2(cs.reduce((t,c)=>t+c.amt,0)), used:r2(used), left:r2(live.reduce((t,c)=>t+c.left,0)),
+      expired:r2(gone.reduce((t,c)=>t+c.left,0)), unmatched:r2(over), next:next?{day:next.exp, amt:r2(next.left)}:null};
+  }).sort((a,b)=>b.left-a.left||a.book.localeCompare(b.book));
+}
+function serialText(s){ const d=new Date((s-25569)*86400e3); return (d.getUTCMonth()+1)+"/"+d.getUTCDate(); }
+if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
 
 </script>
 <script>
@@ -648,6 +713,8 @@ if(typeof module!=="undefined") module.exports={parseCashflow,cfBatchRows,cfAlre
 const $=s=>document.querySelector(s), el=(t,c,txt)=>{const e=document.createElement(t); if(c) e.className=c; if(txt!=null) e.textContent=txt; return e;};
 const store={get(k,d){try{const v=localStorage.getItem("btp."+k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem("btp."+k,JSON.stringify(v));}catch(e){}}};
 let dash=null, edge=null, statsErr="", sched=null, schedErr="", schedKey="";
+let txOK=null, queue=store.get("queue",[]), qBusy=false, fresh=null, loadErr="", loading=false, stakeOpen={};
+let bonusCr=null, bonusErr="", bnForm=false, bnBusy=false, bnMsg=null, bnDel=null;
 let skips={}, skipForm=null, mcp=null, unit=75, maxBet=150, bankroll=null, picks=[], scanRaw=[], wagers=[], wFirst=2, lastRow=1, rule=store.get("rule","tg"), openForm=null, busy=false;
 const seenBefore=store.get("seen",0);
 
@@ -672,22 +739,116 @@ const get=range=>call("get_values",{spreadsheetId:SHEET,range}).then(p=>p.values
 const put=(range,values)=>call("update_values",{spreadsheetId:SHEET,range,values});
 const putF=(range,formulas)=>call("update_formulas",{spreadsheetId:SHEET,range,formulas});
 
+// ---- saving: one whole change at a time ----
+// In EdgeHound with your script on version 2, a change (the Wagers row, its bonus part, scan columns, the CLV formula and the scan's
+// Placed? tick) is one request: the script checks the sheet, writes every part under a lock and reads it back, so a phone and a
+// tablet can't write over each other and a lost answer can't save it twice. Inside Claude (and with the older script) the same steps run one by one.
+function canTx(){ return !!(mcp&&mcp.tx)&&txOK!==false&&mcp.version!==1; }
+function canQueue(){ return canTx()&&mcp.version>=2; }
+function isOffline(e){ return !!(e&&e.code==="offline"); }
+function partNote(what){ return canTx()?"":" Check "+(what||"Wagers")+" before trying again, in case part of it saved."; }
+async function runTx(tx){
+  if(canTx()){
+    try{ const res=await mcp.tx({spreadsheetId:SHEET,...tx}); txOK=true; return res||{}; }
+    catch(e){ if(e&&e.code==="no_tx") txOK=false; else throw e; }
+  }
+  let r=null, rEnd=null, f=null;
+  if(tx.append){ const a=tx.append, first=a.first||1, n=Math.max(1,a.rows||1); r=txLast(await get(a.range),first)+1; rEnd=r+n-1; if(a.max&&rEnd>a.max) throw {message:a.full||"that tab is full."}; }
+  if(tx.find) f=txFind(await get(tx.find.range),tx.find.first||1,tx.find.match);
+  const F=t=>txFill(t,r,rEnd,f);
+  for(const c of tx.checks||[]){ if(txNeeds(c.range,r,f)||!txCheck(await get(F(c.range)),c)) throw {message:c.msg||"the sheet changed since this page loaded. Tap Refresh.",code:"check"}; }
+  for(const w of tx.writes||[]){
+    if(txNeeds(w.range,r,f)){ if(w.optional) continue; throw {message:"that change has a step it can't place."}; }
+    if(w.formulas) await putF(F(w.range),w.formulas.map(row=>row.map(c=>typeof c==="string"?F(c):c)));
+    else await put(F(w.range),w.values);
+  }
+  const back=[]; for(const rg of tx.readBack||[]) back.push(txNeeds(rg,r,f)?[]:await get(F(rg)));
+  return {row:r, found:f, back};
+}
+// save now, or (no signal, EdgeHound with script version 2) keep it on this phone and send it when the signal is back
+async function saveChange(kind,key,label,tx){
+  tx.id=tx.id||txId();
+  const offlineNow=typeof navigator!=="undefined"&&navigator.onLine===false;
+  if(offlineNow&&!canQueue()) throw {message:"there's no signal right now, so this can't save yet. Try again once you're back online.",code:"offline"};
+  const keep=()=>{ queue=queue.filter(x=>x.id!==tx.id).concat([{id:tx.id,kind,key,label,tx,at:Date.now()}]); store.set("queue",queue); renderQueue(); return {queued:true}; };
+  if(offlineNow) return keep();
+  try{ return await runTx(tx); }
+  catch(e){ if(isOffline(e)&&canQueue()) return keep(); throw e; }
+}
+async function flushQueue(){
+  if(qBusy||busy||!queue.length||!canQueue()||(typeof navigator!=="undefined"&&navigator.onLine===false)) return;
+  qBusy=true; renderQueue(); let did=0;
+  for(const it of queue.slice()){
+    if(it.err) continue;
+    try{ await runTx(it.tx); queue=queue.filter(x=>x.id!==it.id); did++; }
+    catch(e){ if(isOffline(e)) break; it.err=errText(e); }
+    store.set("queue",queue);
+  }
+  qBusy=false; renderQueue();
+  if(did){ status("Sent "+did+(did===1?" change that was":" changes that were")+" waiting for signal.",true); await load(); }
+}
+function renderQueue(){
+  const box=$("#queue"); if(!box) return; box.textContent="";
+  if(!queue.length) return;
+  const q=el("div","qbox"), off=typeof navigator!=="undefined"&&navigator.onLine===false;
+  q.append(el("b",null,(qBusy?"Sending ":"Waiting to save: ")+queue.length+(queue.length===1?" change":" changes")+(qBusy?"…":"")));
+  q.append(el("div","mu",off?"They're kept on this phone and go to your sheet once you have signal again.":"They go to your sheet on their own. Each one is saved only once, even if it's sent twice."));
+  queue.forEach(it=>{ const r=el("div","qi"), t=el("span",null,it.label+" · "+azText(it.at,true)); r.append(t);
+    const b=el("div","row"); b.style.marginTop="0";
+    if(it.err){ t.append(el("div","neg",it.err)); const tr=el("button","chip","Try again"); tr.type="button"; tr.onclick=()=>{ it.err=null; store.set("queue",queue); flushQueue(); }; b.append(tr); }
+    const rm=el("button","chip",it.sure?"Tap again to drop":"Drop"); rm.type="button";
+    rm.onclick=()=>{ if(it.sure){ queue=queue.filter(x=>x.id!==it.id); store.set("queue",queue); renderAll(); } else { it.sure=true; renderQueue(); } };
+    b.append(rm); r.append(b); q.append(r); });
+  if(!off&&!qBusy&&canQueue()&&queue.some(x=>!x.err)){ const go=el("button","btn alt","Send now"); go.type="button"; go.onclick=flushQueue; q.append(go); }
+  box.append(q);
+}
+function savedText(res, text){
+  if(!res||!res.queued) return text;
+  return (typeof navigator!=="undefined"&&navigator.onLine===false?"No signal, so this waits on this phone and goes to your sheet when you're back online: ":"Your script's answer didn't come back, so this waits on this phone and is sent again (it can't be saved twice): ")+text;
+}
+
+// what the app shows, from one read of the sheet; the same data is kept on this phone so the app opens with it next time, signal or not
+function applyData(d, fromPhone){
+  scanRaw=d.scan||[]; picks=parsePicks(scanRaw); lastRow=d.lastRow||1;
+  const dv=d.dash;
+  if(dv){ const u=num(cell(dv[25],5)), mb=num(cell(dv[28],5)); unit=u||unit; maxBet=mb||maxBet;   // Dashboard F26 (unit) and F29 (max bet)
+    const br=dv.slice(0,20).find(r=>r&&String(r[0]||"").trim().toLowerCase()==="total bankroll"); const bv=br?num(br[1]):null; bankroll=bv>0?bv:null; }
+  wFirst=2; wagers=parseWagers(d.wagers||[],wFirst);   // History's time frames reach back to the first Wagers row
+  skips=d.skips?parseSkips(d.skips):{};
+  const er=d.errs||{};
+  if(dv&&d.edge){ dash=parseDashboard(dv); edge=parseEdge(d.edge); statsErr=""; } else statsErr=er.stats||statsErr;
+  if(d.sched){ sched=parseSchedule(d.sched); schedErr=""; } else schedErr=er.sched||schedErr;
+  if(d.cf){ cf=parseCashflow(d.cf,2); cfErr=""; } else cfErr=er.cf||cfErr;
+  if(d.bonus){ bonusCr=parseBonusCredits(d.bonus,2); bonusErr=""; } else { bonusErr=er.bonus||bonusErr; }
+  fresh={at:d.at||Date.now(), phone:!!fromPhone};
+}
 async function load(){
-  status("");
+  loading=true; renderFresh();   // a "Saved" message stays up through the reload that follows it
   try{
-    const [scan,colA,u,bk]=await Promise.all([get("Sharp_Scan!A2:X250"),get("Wagers!A1:A1000"),get("Dashboard!F26:F29"),get("Dashboard!A1:B20")]);
-    scanRaw=scan; picks=parsePicks(scan); lastRow=lastFilledRow(colA); unit=num(u[0]&&u[0][0])||unit; maxBet=num(u[3]&&u[3][0])||maxBet;
-    { const br=(bk||[]).find(r=>r&&String(r[0]||"").trim().toLowerCase()==="total bankroll"); const bv=br?num(br[1]):null; bankroll=bv>0?bv:null; }
-    wFirst=2; // History's time frames reach back to the first Wagers row
-    wagers=parseWagers(await get(`Wagers!A${wFirst}:AA${lastRow}`),wFirst);
-    try{ skips=parseSkips(await get("Skips!A2:N1000")); }catch(e){ skips={}; }
-    const schP=get("Schedule!A1:C30").then(v=>({v}),e=>({e}));
-    const cfP=get(CF_TAB+"!A2:D"+CF_MAX_ROW).then(v=>({v}),e=>({e}));
-    try{ const [dv,ev]=await Promise.all([get("Dashboard!A1:L45"),get("Edge!A1:H60")]); dash=parseDashboard(dv); edge=parseEdge(ev); statsErr=""; }catch(e){ statsErr=errText(e); }
-    { const sr=await schP; if(sr.e) schedErr=errText(sr.e); else { sched=parseSchedule(sr.v); schedErr=""; } }
-    { const r=await cfP; if(r.e) cfErr=errText(r.e); else { cf=parseCashflow(r.v,2); cfErr=""; } }
+    const opt=r=>get(r).then(v=>({v}),e=>({e}));
+    // asked for together, so EdgeHound sends them to your script as one request
+    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX);
+    const [scan,colA]=await Promise.all([get("Sharp_Scan!A2:X250"),get("Wagers!A1:A1000")]);
+    const lr=lastFilledRow(colA), wv=await get(`Wagers!A2:AA${lr}`);
+    const [d,e,sk,sch,c,bn]=await Promise.all([dP,eP,skP,schP,cfP,bnP]);
+    const data={at:Date.now(), scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null,
+      errs:{stats:d.e||e.e?errText(d.e||e.e):"", sched:sch.e?errText(sch.e):"", cf:c.e?errText(c.e):"", bonus:bn.e?errText(bn.e):""}};
+    applyData(data,false); loadErr=""; loading=false;
+    { const m=$("#status .msg"); if(m&&!m.classList.contains("good")) status(""); }
+    try{ localStorage.setItem("btp.snap",JSON.stringify(data)); }catch(x){}
     renderAll(); store.set("seen",Date.now());
-  }catch(e){ status(errText(e)); renderStats(); }
+    flushQueue();
+  }catch(e){
+    loading=false; loadErr=errText(e);
+    if(fresh) status((isOffline(e)?"No signal right now.":loadErr)+" Showing what loaded "+agoText(fresh.at,Date.now())+"."+(isOffline(e)?(canQueue()?" Anything you save waits on this phone until you're back online.":" Saving needs a connection."):""));
+    else status(loadErr);
+    renderStats(); renderPicks(); renderQueue();
+  }
+}
+function renderFresh(){
+  const f=$("#fresh"); if(!f) return;
+  const off=typeof navigator!=="undefined"&&navigator.onLine===false;
+  f.textContent=fresh?(off?"No signal · ":"")+"Updated "+agoText(fresh.at,Date.now())+(loading?" · refreshing…":""):(loading?"Loading…":"");
 }
 
 function renderStats(){
@@ -696,7 +857,8 @@ function renderStats(){
   const now=Date.now(), up=upcoming(picks,rule,now);
   const at=[["Picks to look at",String(up.filter(p=>!p.placed&&!p.placed2&&!skips[skipKey(p.event,p.market,p.sel)]).length)],["Open bets",String(open.length)],["Your unit","$"+unit]];
   at.forEach(([k,v])=>{const s=el("span"); s.append(el("b",null,v), k); st.append(s);});
-  const r=el("button","chip","Refresh"); r.style.marginLeft="auto"; r.onclick=load; st.append(r);
+  const fr=el("span","fresh"); fr.id="fresh"; st.append(fr);
+  const r=el("button","chip","Refresh"); r.style.marginLeft="auto"; r.onclick=()=>{ status(""); load(); }; st.append(r); renderFresh();
 }
 function renderRules(){
   const b=$("#rules"); b.textContent="";
@@ -710,8 +872,32 @@ function renderRules(){
 function renderPicks(){
   const box=$("#picks"); box.textContent="";
   const list=upcoming(picks,rule,Date.now());
-  if(!list.length){ box.append(el("p","empty","No open picks fit "+RULES[rule].name+" right now. New ones show up after each scan.")); return; }
+  if(!list.length){ box.append(pickEmpty()); return; }
   list.forEach(p=>box.append(pickCard(p)));
+}
+// why there's nothing to show: still loading, couldn't load, the scan has nothing for games still to come, or your rule leaves them all out
+function pickEmpty(){
+  const now=Date.now(), box=el("div","empty");
+  if(!fresh){ box.textContent=loadErr?"Picks couldn't load. "+loadErr:"Loading picks…"; return box; }
+  const any=upcoming(picks,"all",now), nx=sched?scanAround(sched,now).next:null, nxt=nx?" The next scan is "+untilText(nx.ms-now)+".":" New ones show up after each scan.";
+  if(!any.length){
+    const h=dash&&(dash.health||[]).find(x=>/sharp scan/i.test(x.job)), last=Math.max(0,...picks.map(p=>p.loggedMs||0));
+    if(h&&h.status&&h.status!=="OK") box.textContent="The scan hasn't run on time: it last ran "+(h.last||"a while ago")+" ("+h.status+"), so there are no fresh picks."+nxt;
+    else box.textContent="The scan has no picks for games still to come."+(last?" Its newest pick was logged "+azText(last,true)+".":"")+nxt;
+    return box;
+  }
+  box.append("No open picks fit "+RULES[rule].name+" right now. The scan has "+any.length+" open "+(any.length===1?"pick":"picks")+" outside it."+nxt);
+  const alt=["tg","B","A","C","D","all"].filter(k=>k!==rule).map(k=>[k,upcoming(picks,k,now).length]).filter(x=>x[1]>0)[0];
+  if(alt){ const b=el("button","chip","Show "+RULES[alt[0]].name+" ("+alt[1]+")"); b.type="button"; b.style.marginTop="10px"; b.style.display="block";
+    b.onclick=()=>{ rule=alt[0]; store.set("rule",rule); openForm=null; renderAll(); }; box.append(b); }
+  return box;
+}
+function stakeNote(w){
+  const box=el("div","live"), k=v=>"$"+Math.round(v).toLocaleString("en-US");
+  box.append(el("div",null,"Half Kelly: your "+k(w.bank)+" bankroll × "+w.edge.toFixed(1)+"% edge × ½ ÷ "+w.b+" (what $1 wins at this price) = "+m2(w.raw)+"."));
+  box.append(el("div",null,w.capped?"That's over your $"+w.cap+" max bet (Dashboard F29), so it's capped at $"+w.stake+".":w.floored?"That rounds to less than $5, so it's the $5 minimum.":"Rounded to the nearest $5: $"+w.stake+"."));
+  box.append(el("div","mu","Bankroll is your Dashboard's Total Bankroll. Edge is the pick's edge over Pinnacle's no-vig price at the scan. Your phone alert uses the same math."));
+  return box;
 }
 function pickCard(p){
   const c=el("div","card"+(p.placed||p.placed2?" placed":"")), key=pickKey(p);
@@ -721,20 +907,26 @@ function pickCard(p){
   c.append(top, el("div","sel",p.sel), el("div","mu",p.matchup));
   const pr=el("div","price"); const a=el("span"); a.append(el("b",null,amer(p.price))," "+p.book); pr.append(a);
   pr.append(el("span",null,"Edge +"+(p.edge!=null?p.edge.toFixed(1):"?")+"%"));
-  const sg=suggestedStake(p.price,p.edge,bankroll,maxBet); if(sg!=null){ const sv=el("span"); sv.append("Bet ",el("b",null,"$"+sg)); pr.append(sv); }
+  const sw=stakeWhy(p.price,p.edge,bankroll,maxBet);
+  if(sw){ const sv=el("button","why"); sv.type="button"; sv.setAttribute("aria-expanded",String(!!stakeOpen[key])); sv.setAttribute("aria-label","Bet $"+sw.stake+". Show how this stake is worked out");
+    sv.append("Bet ",el("b",null,"$"+sw.stake)); sv.onclick=()=>{ stakeOpen[key]=!stakeOpen[key]; renderPicks(); }; pr.append(sv); }
   const w=walkAway(p.fair); if(w!=null) pr.append(el("span",null,"Bet down to "+amer(w)));
   if(p.book2&&p.price2!=null) pr.append(el("span",null,"2nd: "+p.book2+" "+amer(p.price2)));
   c.append(pr);
+  if(sw&&stakeOpen[key]) c.append(stakeNote(sw));
+  const qb=qFor(queue,"bet",key), qs=qFor(queue,"skip",skipKey(p.event,p.market,p.sel));
+  if(qb.length) c.append(el("div","wait",(qb.length===1?"A bet":qb.length+" bets")+" on this pick saved on this phone, waiting for signal to go to Wagers."));
+  if(qs.length) c.append(el("div","wait","Your "+(qs[0].tx.writes[0].values[0][1]==="Line moved"?"line moved":"skip")+" mark is waiting for signal."));
   if(p.placed||p.placed2){ c.append(el("div","ok","Placed"+(p.placed?" at "+p.book:"")+(p.placed2?(p.placed?" and ":" at ")+p.book2:"")+". It's on Wagers.")); }
   const sk=skips[skipKey(p.event,p.market,p.sel)];
   if(sk){ c.classList.add("skipped"); c.append(el("div","mu skipnote",sk.status==="Line moved"
       ? "Line moved to "+amer(sk.price)+" at "+sk.book+" ("+(sk.scanPrice!=null?"scan "+amer(sk.scanPrice)+", ":"")+(sk.mins!=null?sk.mins+" min after the scan":"")+"). Marked "+sk.marked+"."
       : "Skipped. Marked "+sk.marked+".")); }
-  const row=el("div","row"), go=el("button","btn",p.placed||p.placed2?"Log another":"I placed it");
+  const row=el("div","row"), go=el("button","btn",p.placed||p.placed2||qb.length?"Log another":"I placed it");
   go.onclick=()=>{openForm=openForm===key?null:key; skipForm=null; renderPicks();}; row.append(go);
   const msg=el("div");
   if(sk){ const u=el("button","btn alt","Undo "+(sk.status==="Line moved"?"line moved":"skip")); u.onclick=()=>undoSkip(p,sk,msg,row); row.append(u); }
-  else if(!(p.placed||p.placed2)){
+  else if(!(p.placed||p.placed2||qs.length)){
     const sb=el("button","btn alt","Skip"); sb.onclick=()=>markSkip(p,"Skipped","",null,msg,row);
     const lm=el("button","btn pink","Line moved"); lm.onclick=()=>{skipForm=skipForm===key?null:key; openForm=null; renderPicks();};
     row.append(sb,lm); }
@@ -828,22 +1020,22 @@ function movedForm(p){
 async function markSkip(p,statusText,book,price,msg,row){
   if(busy) return; busy=true; [...row.querySelectorAll("button")].forEach(b=>b.disabled=true); msg.textContent="Saving…";
   try{
-    const colA=await get("Skips!A1:A1000"); const r=lastFilledRow(colA)+1;
-    if(r>1000) throw {message:"the Skips tab is full past row 1000."};
     const vals=skipRow(p,statusText,book,price,Date.now());
-    await put(`Skips!A${r}:N${r}`,[vals]);
-    const back=await get(`Skips!M${r}`);
-    if(!back[0]||back[0][0]!==p.event) throw {message:"the Skips row didn't read back as expected"};
-    skipForm=null; status(p.sel+(statusText==="Skipped"?" marked skipped.":" marked line moved to "+amer(price)+"."),true); busy=false; await load();
+    const res=await saveChange("skip",skipKey(p.event,p.market,p.sel),(statusText==="Skipped"?"Skip ":"Line moved ")+p.sel,{
+      append:{range:"Skips!A1:A1000",first:1,max:1000,full:"the Skips tab is full past row 1000."},
+      writes:[{range:"Skips!A{r}:N{r}",values:[vals]}], readBack:["Skips!M{r}"]});
+    if(!res.queued){ const back=(res.back||[])[0]||[]; if(!back[0]||back[0][0]!==p.event) throw {message:"the Skips row didn't read back as expected"}; }
+    skipForm=null; status(savedText(res,p.sel+(statusText==="Skipped"?" marked skipped.":" marked line moved to "+amer(price)+".")),true); busy=false; if(res.queued) renderAll(); else await load();
   }catch(e){ msg.textContent=errText(e); [...row.querySelectorAll("button")].forEach(b=>b.disabled=false); busy=false; }
 }
 async function undoSkip(p,sk,msg,row){
   if(busy) return; busy=true; [...row.querySelectorAll("button")].forEach(b=>b.disabled=true); msg.textContent="Saving…";
   try{
-    const cur=await get(`Skips!E${sk.row}:M${sk.row}`);
-    if(!cur[0]||cur[0][8]!==p.event||cur[0][1]!==p.sel) throw {message:"that Skips row changed. Tap Refresh."};
-    await put(`Skips!A${sk.row}:N${sk.row}`,[Array(14).fill("")]);
-    status("Took the mark off "+p.sel+".",true); busy=false; await load();
+    const msgc="that Skips row changed. Tap Refresh.";
+    const res=await saveChange("unskip",skipKey(p.event,p.market,p.sel),"Undo mark on "+p.sel,{
+      checks:[{range:`Skips!E${sk.row}:M${sk.row}`,col:8,is:[p.event],msg:msgc},{range:`Skips!E${sk.row}:M${sk.row}`,col:1,is:[String(p.sel).trim()],msg:msgc}],
+      writes:[{range:`Skips!A${sk.row}:N${sk.row}`,values:[Array(14).fill("")]}]});
+    status(savedText(res,"Took the mark off "+p.sel+"."),true); busy=false; if(res.queued) renderAll(); else await load();
   }catch(e){ msg.textContent=errText(e); [...row.querySelectorAll("button")].forEach(b=>b.disabled=false); busy=false; }
 }
 function logForm(p){
@@ -855,6 +1047,9 @@ function logForm(p){
   const line=inp("Line",String(ownLine(p)??0),"decimal",true); if(p.market==="Moneyline") line.classList.add("hidden");
   const bonus=inp("Bonus bet part ($)","","decimal"); bonus.querySelector("input").placeholder="0";
   const bnote=el("p","mu full","Leave bonus blank for an all-cash bet. If you lose, only the cash part counts as lost."); bnote.style.margin="0";
+  const bhint=()=>{ const bl=bonusLeft(bookSel.value==="2"?p.book2:p.book); bnote.textContent=(bl?bl.book+" bonus left: "+m2(bl.left)+(bl.next?" ("+m2(bl.next.amt)+" expires "+serialText(bl.next.day)+")":"")+". ":"")+"Leave bonus blank for an all-cash bet. If you lose, only the cash part counts as lost."; };
+  bhint();
+  bookSel.addEventListener("change",bhint);
   bookSel.onchange=()=>{ const two=bookSel.value==="2"; odds.querySelector("input").value=String(two?p.price2:p.price); const sg=two?suggestedStake(p.price2,p.edge2,bankroll,maxBet):suggestedStake(p.price,p.edge,bankroll,maxBet); if(sg!=null) stake.querySelector("input").value=String(sg); };
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Log to Wagers"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{openForm=null;renderPicks();};
@@ -866,11 +1061,12 @@ function logForm(p){
     const o=fromPick(p,second,{odds:val(odds),stake:val(stake),line:p.market==="Moneyline"?null:val(line)},Date.now());
     if(!isFinite(o.odds)||o.odds===0||Math.abs(o.odds)<100){ msg.textContent="Enter odds like -150 or +120."; return; }
     if(!(o.stake>0)){ msg.textContent="Enter a stake."; return; }
-    const bv=readBonus(val(bonus),o.stake); if(bv==null){ msg.textContent="Bonus bet part has to be from 0 up to your $"+o.stake+" stake."; return; } o.bonus=bv;
+    const bv=readBonus(val(bonus),o.stake); if(bv==null){ msg.textContent="Bonus bet part has to be from 0 up to your "+m2(o.stake)+" stake."; return; } o.bonus=bv;
     if(!confirmDup&&isDup(wagers,o)){ confirmDup=true; msg.textContent="This bet is already on Wagers as Pending. Tap Log to Wagers again to add it a second time."; return; }
+    if(!confirmDup&&qFor(queue,"bet",pickKey(p)).length){ confirmDup=true; msg.textContent="A bet on this pick is already saved on this phone, waiting for signal. Tap Log to Wagers again to add a second one."; return; }
     busy=true; save.disabled=true; msg.textContent="Saving…";
-    try{ await logBet(o,p,second); openForm=null; status("Logged: "+o.sel+" "+amer(o.odds)+" at "+o.book+", $"+o.stake+(o.bonus>0?" ($"+o.bonus+" bonus, $"+(o.stake-o.bonus)+" cash)":"")+".",true); await load(); }
-    catch(e){ msg.textContent=errText(e)+" Check Wagers before trying again, in case part of it saved."; save.disabled=false; }
+    try{ const res=await logBet(o,p,second); openForm=null; busy=false; status(savedText(res,"Logged: "+o.sel+" "+amer(o.odds)+" at "+o.book+", "+m2(o.stake)+(o.bonus>0?" ("+m2(o.bonus)+" bonus, "+m2(o.stake-o.bonus)+" cash)":"")+"."),true); if(res.queued) renderAll(); else await load(); }
+    catch(e){ msg.textContent=errText(e)+partNote(); save.disabled=false; }
     busy=false;
   };
   return f;
@@ -882,21 +1078,23 @@ function addSign(i){ // phone number pads often have no minus key, so a button f
 function inp(lbl,v,mode,signed){const l=el("label",null,lbl), i=el("input"); i.value=v; i.inputMode=mode; l.append(i); if(signed) addSign(i); return l;}
 const val=l=>l.querySelector("input").value.trim();
 
+// one Wagers row: A:L, the bonus part (Z), the scan's book, line and price (U:W), game start (Y), the CLV formula (X),
+// and the Placed? tick on the pick's current Sharp_Scan row, all in one step
+function betTx(o,p,second){
+  const writes=[{range:"Wagers!A{r}:L{r}",values:[wagerRow(o)]}];
+  if(o.bonus>0) writes.push({range:"Wagers!Z{r}",values:[[o.bonus]]});
+  if(p) writes.push({range:"Wagers!U{r}:W{r}",values:[[o.scanBook,o.scanLine,o.scanPrice]]});
+  if(o.startSerial!==""&&o.startSerial!=null) writes.push({range:"Wagers!Y{r}",values:[[o.startSerial]]});
+  if(p) writes.push({range:"Wagers!X{r}",formulas:[[fillFormula("{r}")]]});
+  const tx={append:{range:"Wagers!A1:A1000",first:1,max:999,full:"Wagers is full past row 999; add rows with formulas there first."}, writes, readBack:["Wagers!E{r}:F{r}"]};
+  if(p){ tx.find={range:"Sharp_Scan!A2:X400",first:2,match:[[SC.event,p.event],[SC.sel,p.sel],[SC.book,p.book],[SC.market,p.market]]};   // the scan re-sorts the tab every run
+    writes.push({range:`Sharp_Scan!${second?"X":"T"}{f}`,values:[[true]],optional:true}); }
+  return tx;
+}
 async function logBet(o,p,second){
-  // re-read right before writing: rows can move between loading and tapping
-  const colA=await get("Wagers!A1:A1000"); const r=lastFilledRow(colA)+1;
-  if(r>999) throw {message:"Wagers is full past row 999; add rows with formulas there first."};
-  await put(`Wagers!A${r}:L${r}`,[wagerRow(o)]);
-  if(o.bonus>0) await put(`Wagers!Z${r}`,[[o.bonus]]);
-  await put(`Wagers!U${r}:W${r}`,[[o.scanBook,o.scanLine,o.scanPrice]]);
-  if(o.startSerial!=="") await put(`Wagers!Y${r}`,[[o.startSerial]]);
-  await putF(`Wagers!X${r}`,[[fillFormula(r)]]);
-  const back=await get(`Wagers!E${r}:F${r}`);
-  if(!back[0]||back[0][0]!==o.matchup) throw {message:"the new Wagers row didn't read back as expected"};
-  if(p){ // tick Placed? on the pick's current Sharp_Scan row
-    const scan=await get("Sharp_Scan!A2:X400"), sr=findRow(scan,p);
-    if(sr) await put(`Sharp_Scan!${second?"X":"T"}${sr}`,[[true]]);
-  }
+  const res=await saveChange("bet",p?pickKey(p):"other",o.sel+" "+amer(o.odds)+" at "+o.book+", "+m2(o.stake),betTx(o,p,second));
+  if(!res.queued){ const back=(res.back||[])[0]||[]; if(!back[0]||back[0][0]!==o.matchup) throw {message:"the new Wagers row didn't read back as expected"}; }
+  return res;
 }
 let openView=store.get("openView","all");
 function renderOpen(){
@@ -928,16 +1126,17 @@ function openCard(w){
     const c=el("div","card"), top=el("div","top"), st=w.start, began=st&&serialToMs(st)<=Date.now();
     top.append(el("span","tag",w.sport+" · "+w.market), el("span",began?"when began":"when",st?(began?"Started ":"")+azText(serialToMs(st),true):String(w.date)+", no start time"));
     c.append(top, el("div","sel",w.sel+(w.market!=="Moneyline"&&w.line!==""&&w.line!=="0"?" "+w.line:"")), el("div","mu",w.matchup||""));
-    const pr=el("div","price"), a=el("span"); a.append(el("b",null,amer(w.odds))," "+w.book); pr.append(a, el("span",null,"$"+(w.stake||0)+(w.bonus>0?" ($"+w.bonus+" bonus)":"")+" to win $"+payout(w.odds,w.stake).toFixed(2))); c.append(pr);
+    const pr=el("div","price"), a=el("span"); a.append(el("b",null,amer(w.odds))," "+w.book); pr.append(a, el("span",null,m2(w.stake||0)+(w.bonus>0?" ("+m2(w.bonus)+" bonus)":"")+" to win $"+payout(w.odds,w.stake).toFixed(2))); c.append(pr);
     if(w.scanBook){ const cv=betClv(w,scanFor(w,picks)), cl=el("div","mu clv");
       if(cv.state==="ok"){ const v=el("b",cv.clv>0?"pos":cv.clv<0?"neg":null,(cv.clv>0?"+":"")+cv.clv.toFixed(2)+"%"); cl.append("CLV ",v," · close "+amer(decToAmer(1/cv.close))+" fair"); }
       else if(cv.state==="line") cl.textContent="CLV: your line differs from the scan's";
       else if(cv.state==="wait") cl.textContent=began?"CLV: no closing line on the scan yet":"CLV shows about 2 hours before start";
       else cl.textContent="CLV: this pick isn't on the scan right now";
       c.append(cl); }
-    const row=el("div","row"), msg=el("div");
-    [["Win","btn"],["Loss","btn pink"],["Push","btn alt"]].forEach(([res,cls])=>{const b=el("button",cls,res); b.onclick=()=>settle(w,res,msg,row); row.append(b);});
-    const co=el("button","btn alt","Cash out"); co.onclick=()=>{cashForm=cashForm===w.row?null:w.row; renderOpen();}; row.append(co);
+    const row=el("div","row"), msg=el("div"), qw=qFor(queue,"settle",w.row)[0];
+    [["Win","btn"],["Loss","btn pink"],["Push","btn alt"]].forEach(([res,cls])=>{const b=el("button",cls,res); b.onclick=()=>settle(w,res,msg,row); b.disabled=!!qw; row.append(b);});
+    const co=el("button","btn alt","Cash out"); co.onclick=()=>{cashForm=cashForm===w.row?null:w.row; renderOpen();}; co.disabled=!!qw; row.append(co);
+    if(qw) c.append(el("div","wait",qw.label+": saved on this phone, waiting for signal."));
     c.append(row,msg); if(cashForm===w.row) c.append(cashOutForm(w,false)); return c;
 }
 let payForm=null, cashForm=null, frame="today", dayOpen={}, hBook=store.get("hBook","all"), hRes=store.get("hRes","all"), hSport=store.get("hSport","all");
@@ -951,7 +1150,7 @@ function cashOutForm(w, edit){
   cancel.onclick=()=>{cashForm=null; redraw();};
   const i=pay.querySelector("input");
   const preview=()=>{ const p=readPaid(i.value);
-    if(p==null){ note.textContent="Enter the total the book paid back when you cashed out. Your cash stake was $"+stake.toFixed(2)+(w.bonus>0&&stake>0?" (the $"+w.bonus+" bonus part doesn't count against it).":w.bonus>0?" (it was all bonus bet).":"."); return; }
+    if(p==null){ note.textContent="Enter the total the book paid back when you cashed out. Your cash stake was $"+stake.toFixed(2)+(w.bonus>0&&stake>0?" (the "+m2(w.bonus)+" bonus part doesn't count against it).":w.bonus>0?" (it was all bonus bet).":"."); return; }
     const pr=cashOutProfit(w,p); note.textContent="Profit "+(pr<0?"-$":"+$")+Math.abs(pr).toFixed(2)+" on your $"+stake.toFixed(2)+" cash stake."; };
   i.oninput=preview; preview();
   row.append(save,cancel); f.append(pay,note,row,msg);
@@ -959,15 +1158,15 @@ function cashOutForm(w, edit){
     const p=readPaid(i.value); if(p==null){ msg.textContent="Enter the amount paid, like 52.40."; return; }
     busy=true; save.disabled=cancel.disabled=true; msg.textContent="Saving…";
     try{
-      const cur=await get(`Wagers!E${w.row}:L${w.row}`);
-      if(!cur[0]||cur[0][0]!==w.matchup||cur[0][1]!==w.sel) throw {message:"that row changed on the sheet. Tap Refresh."};
-      const now=cur[0][7]||"";
-      if(edit?now!=="Cash Out":(now&&now!=="Pending")) throw {message:"Wagers shows this bet as "+(now||"not graded")+"."};
-      await put(`Wagers!AA${w.row}`,[[p]]);
-      if(!edit){ await put(`Wagers!L${w.row}`,[["Cash Out"]]); await put(`Wagers!P${w.row}`,[[true]]); }
-      const back=await get(`Wagers!M${w.row}`);
-      cashForm=null; status(w.sel+": cashed out for $"+p.toFixed(2)+", profit "+(back[0]&&back[0][0]!==""?back[0][0]:"not shown on Wagers yet")+".",true); busy=false; await load();
-    }catch(e){ msg.textContent=errText(e)+(edit?"":" Check Wagers before trying again, in case part of it saved."); save.disabled=cancel.disabled=false; busy=false; }
+      const rg=`Wagers!E${w.row}:L${w.row}`, chg="that row changed on the sheet. Tap Refresh.";
+      const writes=[{range:`Wagers!AA${w.row}`,values:[[p]]}];
+      if(!edit) writes.push({range:`Wagers!L${w.row}`,values:[["Cash Out"]]},{range:`Wagers!P${w.row}`,values:[[true]]});
+      const res=await saveChange(edit?"cashedit":"settle",w.row,w.sel+": cash out "+m2(p),{
+        checks:[...rowChecks(w,chg),{range:rg,col:7,is:edit?["Cash Out"]:["","Pending"],msg:edit?"Wagers no longer shows this bet as cashed out. Tap Refresh.":"Wagers already shows this bet as graded. Tap Refresh."}],
+        writes, readBack:[`Wagers!M${w.row}`]});
+      const back=(res.back||[])[0]||[];
+      cashForm=null; status(savedText(res,w.sel+": cashed out for $"+p.toFixed(2)+(res.queued?".":", profit "+(back[0]&&back[0][0]!==""?back[0][0]:"not shown on Wagers yet")+".")),true); busy=false; if(res.queued) renderAll(); else await load();
+    }catch(e){ msg.textContent=errText(e)+(edit?"":partNote()); save.disabled=cancel.disabled=false; busy=false; }
   };
   return f;
 }
@@ -1025,12 +1224,12 @@ function histCard(w){
   top.append(el("span","tag",w.sport+" · "+w.market), el("span",coCls||(res==="Win"?"when pos":res==="Loss"?"when neg":"when"),res==="Cash Out"?"Cashed out":res));
   c.append(top, el("div","sel",w.sel+(w.market!=="Moneyline"&&w.line!==""&&w.line!=="0"?" "+w.line:"")), el("div","mu",(w.matchup||"")+(w.start?" · "+azText(serialToMs(w.start),true):"")));
   const pr=el("div","price"), a=el("span"); a.append(el("b",null,amer(w.odds))," "+w.book); pr.append(a);
-  const bn=w.bonus>0?" ($"+w.bonus+" bonus)":"";
-  if(res==="Win") pr.append(el("span",null,"$"+(w.stake||0)+bn+" won $"+(w.profit||0).toFixed(2)+", paid $"+(cashPart(w)+(w.profit||0)).toFixed(2)));
-  else if(res==="Loss") pr.append(el("span",null,w.bonus>0?"$"+cashPart(w)+" cash lost, $"+w.bonus+" bonus used":"$"+(w.stake||0)+" lost"));
-  else if(res==="Push") pr.append(el("span",null,"$"+(w.stake||0)+bn+" back"));
-  else if(res==="Cash Out") pr.append(el("span",null,"$"+(w.stake||0)+bn+" cashed out for "+(w.cashOut!=null?"$"+w.cashOut.toFixed(2):"an amount not on Wagers")+", "+((w.profit||0)<0?"lost $":"won $")+Math.abs(w.profit||0).toFixed(2)));
-  else pr.append(el("span",null,"$"+(w.stake||0)+bn+" to win $"+payout(w.odds,w.stake).toFixed(2)));
+  const bn=w.bonus>0?" ("+m2(w.bonus)+" bonus)":"";
+  if(res==="Win") pr.append(el("span",null,m2(w.stake||0)+bn+" won $"+(w.profit||0).toFixed(2)+", paid $"+(cashPart(w)+(w.profit||0)).toFixed(2)));
+  else if(res==="Loss") pr.append(el("span",null,w.bonus>0?m2(cashPart(w))+" cash lost, "+m2(w.bonus)+" bonus used":m2(w.stake||0)+" lost"));
+  else if(res==="Push") pr.append(el("span",null,m2(w.stake||0)+bn+" back"));
+  else if(res==="Cash Out") pr.append(el("span",null,m2(w.stake||0)+bn+" cashed out for "+(w.cashOut!=null?"$"+w.cashOut.toFixed(2):"an amount not on Wagers")+", "+((w.profit||0)<0?"lost $":"won $")+Math.abs(w.profit||0).toFixed(2)));
+  else pr.append(el("span",null,m2(w.stake||0)+bn+" to win $"+payout(w.odds,w.stake).toFixed(2)));
   c.append(pr);
   if(res==="Win"){
     const row=el("div","row"), b=el("button","btn alt","Fix payout"); b.onclick=()=>{payForm=payForm===w.row?null:w.row; renderHistory();}; row.append(b); c.append(row);
@@ -1048,31 +1247,31 @@ function payoutForm(w){
   const note=el("p","mu full",(w.bonus>0?"Cash stake plus winnings, as the book shows it (the bonus part isn't paid back).":"Stake plus winnings, as the book shows it.")+" This sets the exact odds on Wagers to match."), msg=el("div","full"), row=el("div","full row");
   const save=el("button","btn","Save"), cancel=el("button","btn alt","Cancel"); save.type="submit"; cancel.type="button"; cancel.onclick=()=>{payForm=null;renderHistory();};
   const inpEl=pay.querySelector("input");
-  const preview=()=>{ const o=oddsFromPayout(w.stake,inpEl.value,cash); note.textContent=o==null?"Enter the total the book paid, more than your $"+cash+(w.bonus>0?" cash":"")+" stake.":"Odds become "+(o>0?"+":"")+o.toFixed(2)+", winnings $"+(Number(inpEl.value)-cash).toFixed(2)+"."; };
+  const preview=()=>{ const o=oddsFromPayout(w.stake,inpEl.value,cash); note.textContent=o==null?"Enter the total the book paid, more than your "+m2(cash)+(w.bonus>0?" cash":"")+" stake.":"Odds become "+(o>0?"+":"")+o.toFixed(2)+", winnings $"+(Number(inpEl.value)-cash).toFixed(2)+"."; };
   inpEl.oninput=preview;
   row.append(save,cancel); f.append(pay,note,row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return;
     const o=oddsFromPayout(w.stake,inpEl.value,cash); if(o==null){ msg.textContent="Enter the total paid, more than your "+(w.bonus>0?"cash ":"")+"stake."; return; }
     busy=true; save.disabled=cancel.disabled=true; msg.textContent="Saving…";
     try{
-      const cur=await get(`Wagers!E${w.row}:L${w.row}`);
-      if(!cur[0]||cur[0][0]!==w.matchup||cur[0][1]!==w.sel) throw {message:"that row changed on the sheet. Tap Refresh."};
-      if(cur[0][7]!=="Win") throw {message:"Wagers shows this bet as "+(cur[0][7]||"not graded")+", not a win."};
-      await put(`Wagers!I${w.row}`,[[o]]);
-      const back=await get(`Wagers!M${w.row}`);
-      payForm=null; status(w.sel+": odds set to "+(o>0?"+":"")+o.toFixed(2)+", winnings now "+(back[0]&&back[0][0]||"updated")+".",true); busy=false; await load();
+      const res=await saveChange("payout",w.row,w.sel+": exact odds "+(o>0?"+":"")+o.toFixed(2),{
+        checks:[...rowChecks(w,"that row changed on the sheet. Tap Refresh."),{range:`Wagers!E${w.row}:L${w.row}`,col:7,is:["Win"],msg:"Wagers no longer shows this bet as a win. Tap Refresh."}],
+        writes:[{range:`Wagers!I${w.row}`,values:[[o]]}], readBack:[`Wagers!M${w.row}`]});
+      const back=(res.back||[])[0]||[];
+      payForm=null; status(savedText(res,w.sel+": odds set to "+(o>0?"+":"")+o.toFixed(2)+(res.queued?".":", winnings now "+(back[0]&&back[0][0]||"updated")+".")),true); busy=false; if(res.queued) renderAll(); else await load();
     }catch(e){ msg.textContent=errText(e); save.disabled=cancel.disabled=false; busy=false; }
   };
   return f;
 }
+// the row still holds this bet: matchup (E) and selection (F) as loaded
+function rowChecks(w,msg){ const rg=`Wagers!E${w.row}:L${w.row}`; return [{range:rg,col:0,is:[String(w.matchup||"").trim()],msg},{range:rg,col:1,is:[String(w.sel||"").trim()],msg}]; }
 async function settle(w,res,msg,row){
   if(busy) return; busy=true; [...row.children].forEach(b=>b.disabled=true); msg.textContent="Saving…";
   try{
-    const cur=await get(`Wagers!E${w.row}:L${w.row}`);
-    if(!cur[0]||cur[0][0]!==w.matchup||cur[0][1]!==w.sel) throw {message:"that row changed on the sheet. Tap Refresh."};
-    if(cur[0][7]&&cur[0][7]!=="Pending") throw {message:"it's already graded as "+cur[0][7]+"."};
-    await put(`Wagers!L${w.row}`,[[res]]); await put(`Wagers!P${w.row}`,[[true]]);
-    status(w.sel+" marked "+res+".",true); busy=false; await load();
+    const out=await saveChange("settle",w.row,w.sel+": "+res,{
+      checks:[...rowChecks(w,"that row changed on the sheet. Tap Refresh."),{range:`Wagers!E${w.row}:L${w.row}`,col:7,is:["","Pending"],msg:"it's already graded on Wagers. Tap Refresh."}],
+      writes:[{range:`Wagers!L${w.row}`,values:[[res]]},{range:`Wagers!P${w.row}`,values:[[true]]}]});
+    status(savedText(out,w.sel+" marked "+res+"."),true); busy=false; if(out.queued) renderAll(); else await load();
   }catch(e){ msg.textContent=errText(e); [...row.children].forEach(b=>b.disabled=false); busy=false; }
 }
 // ---- Other bet: fill the form from a game on Pinnacle_Lines (same list the Boost tab searches; no Odds API credits) ----
@@ -1129,18 +1328,16 @@ $("#addform").onsubmit=async ev=>{
   const odds=Number(E.odds.value), stake=Number(E.stake.value);
   if(!isFinite(odds)||Math.abs(odds)<100){ m.textContent="Enter odds like -150 or +120."; return; }
   if(!(stake>0)){ m.textContent="Enter a stake."; return; }
-  const bonus=readBonus(E.bonus.value,stake); if(bonus==null){ m.textContent="Bonus bet part has to be from 0 up to your $"+stake+" stake."; return; }
+  const bonus=readBonus(E.bonus.value,stake); if(bonus==null){ m.textContent="Bonus bet part has to be from 0 up to your "+m2(stake)+" stake."; return; }
   let startSerial=""; if(E.start.value){ const [d,t]=E.start.value.split("T"), [Y,Mo,D]=d.split("-").map(Number), [h,mi]=t.split(":").map(Number); startSerial=azSerial(Date.UTC(Y,Mo-1,D,h,mi)-AZ_OFFSET_H*3600e3); }
   const o={dateSerial:betDateSerial(Date.now()),book:E.book.value,sport:E.sport.value,matchup:E.matchup.value.trim(),sel:E.sel.value.trim(),market:E.market.value,line:Number(E.line.value)||0,odds,stake,bonus};
   busy=true; m.textContent="Saving…";
+  o.startSerial=startSerial;
   try{
-    const colA=await get("Wagers!A1:A1000"), r=lastFilledRow(colA)+1;
-    if(r>999) throw {message:"Wagers is full past row 999."};
-    await put(`Wagers!A${r}:L${r}`,[wagerRow(o)]);
-    if(bonus>0) await put(`Wagers!Z${r}`,[[bonus]]);
-    if(startSerial!=="") await put(`Wagers!Y${r}`,[[startSerial]]);
-    m.textContent="Logged on Wagers, row "+r+(bonus>0?", with $"+bonus+" as a bonus bet":"")+"."; f.reset(); E.stake.value=unit; E.line.value=0; await load();
-  }catch(e){ m.textContent=errText(e)+" Check Wagers before trying again."; }
+    const res=await logBet(o,null,false);
+    m.textContent=res.queued?savedText(res,o.sel+" "+amer(o.odds)+" at "+o.book+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+"."):"Logged on Wagers, row "+res.row+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+".";
+    f.reset(); E.stake.value=unit; E.line.value=0; busy=false; if(res.queued) renderAll(); else await load();
+  }catch(e){ m.textContent=errText(e)+partNote(); }
   busy=false;
 };
 // long figures (like $3,583.46) shrink to fit a phone-width tile instead of spilling into the next one
@@ -1218,6 +1415,7 @@ function renderStatsView(){
   fitTiles(big); box.append(big);
   const bu=m(/^Bonus bets used \(\$\)/), bc=m(/^Bonus bets used \(count\)/);
   if(bu&&num(bu.value)>0) box.append(el("p","sub","Bonus bets used: "+bu.value+(bc?" on "+bc.value+(bc.value==="1"?" bet":" bets"):"")+". Profit counts only the cash part of a stake you lose, and a win pays only the winnings on the bonus part."));
+  { const bb=el("div"); bb.id="bonusview"; box.append(bb); renderBonus(); }
   if(dash.health.length){ const h=el("div","health"); dash.health.forEach(x=>h.append(el("span",x.status&&x.status!=="OK"?"bad":null,x.job+": "+(x.status||"?")+(x.last?" · "+x.last:"")))); box.append(h); }
   const since=edge.since||"?", which=edge.which||"All";
   box.append(el("h2",null,"Your edge"));
@@ -1231,6 +1429,64 @@ function renderStatsView(){
   if(dash.moves.length){ const d=el("details"), now=Date.now(), rows=cashRows(dash,now); d.append(el("summary",null,"Cash per book"));
     d.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out."+(hiddenBook("theScore Bet",now)?" Hidden here: theScore.":"")+" Hard Rock's picks are estimated from its Nov 11 to Dec 1 scan picks (no college basketball) until it has 30 days of new ones. Total counts the books shown."));
     d.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]],r=>r.total)); box.append(d); }
+}
+
+// ---- Bonus bets by book: what you got (Bonus_Bets tab) against the bonus part of your stakes on Wagers ----
+function bonusToday(){ return Math.floor(azSerial(Date.now())); }
+function bonusLeft(book){ if(!bonusCr||!bonusCr.length) return null; const k=bookKey(book); return bonusBalances(bonusCr,wagers,bonusToday()).find(b=>b.key===k)||null; }
+function bnHold(){ return bnForm||bnBusy; }
+function renderBonus(){
+  const box=$("#bonusview"); if(!box) return; box.textContent="";
+  const today=bonusToday(), used=bonusUsed(wagers), bal=bonusCr&&bonusCr.length?bonusBalances(bonusCr,wagers,today):[];
+  box.append(el("h2",null,"Bonus bets by book"));
+  if(bnMsg) box.append(el("div","msg"+(bnMsg.good?" good":""),bnMsg.text));
+  if(bal.length){
+    box.append(el("p","sub","What each book gave you, minus the bonus part of your bets there since your first entry for that book. The bonus bet that expires soonest is used first."));
+    box.append(tableOf(bal.map(b=>({book:b.book, left:m2(b.left), got:m2(b.got), used:m2(b.used),
+      exp:b.next?m2(b.next.amt)+" by "+serialText(b.next.day):b.expired>0?m2(b.expired)+" expired":""})),[["Book","book"],["Left","left"],["Got","got"],["Used","used"],["Expiring","exp"]]));
+    const um=bal.filter(b=>b.unmatched>0);
+    if(um.length) box.append(el("p","sub",um.map(b=>b.book+" "+m2(b.unmatched)).join(", ")+": bonus used beyond what you've entered there. Add the bonus bets you got there to fix it."));
+  } else if(bonusErr&&!bonusCr&&!/range/i.test(bonusErr)) box.append(el("p","sub","Your Bonus_Bets tab couldn't be read, so balances can't show yet ("+bonusErr+")."));
+  else box.append(el("p","sub","Add the bonus bets a book gives you, and this shows what's left at each book. Bets you log with a bonus part use them up."));
+  // add form
+  if(!bnForm){ const b=el("button","btn alt","Add a bonus bet you got"); b.type="button"; b.onclick=()=>{ bnForm=true; bnMsg=null; renderBonus(); }; const r=el("div","row"); r.append(b); box.append(r); }
+  else {
+    const f=el("form","log"), bl=el("label",null,"Book"), bs=el("select"); BOOKS.forEach(x=>{ const o=el("option",null,x); o.value=x; bs.append(o); }); bs.value=store.get("bnBook",BOOKS[0]); bl.append(bs);
+    const amt=inp("Amount ($)","","decimal"), el2=el("label",null,"Expires (optional)"), ex=el("input"); ex.type="date"; el2.append(ex);
+    const gl=el("label",null,"Got it on"), gd=el("input"); gd.type="date"; gd.value=azDay(Date.now()); gl.append(gd);
+    const nt=inp("Note (optional)","","text"); nt.classList.add("full");
+    const msg=el("div","full"), row=el("div","full row"), sv=el("button","btn",bnBusy?"Saving…":"Save"), cn=el("button","btn alt","Cancel"); sv.type="submit"; cn.type="button"; sv.disabled=bnBusy;
+    cn.onclick=()=>{ bnForm=false; renderBonus(); }; row.append(sv,cn);
+    f.append(bl,amt,gl,el2,nt,row,msg);
+    f.onsubmit=async ev=>{ ev.preventDefault(); if(bnBusy) return;
+      const a=cfAmt(val(amt)), day=cfDaySerial(gd.value), exp=ex.value?cfDaySerial(ex.value):"";
+      if(a==null){ msg.textContent="Enter the bonus amount, like 25."; return; }
+      if(day==null){ msg.textContent="Pick the day you got it."; return; }
+      if(exp!==""&&exp<day){ msg.textContent="The expiry date is before the day you got it."; return; }
+      store.set("bnBook",bs.value); bnBusy=true; sv.disabled=true; msg.textContent="Saving…";
+      try{
+        const res=await saveChange("bonus","add",bs.value+" bonus bet "+m2(a),{ensure:{sheet:BONUS_TAB,header:BONUS_HEAD,dateCols:["A","D"]},
+          append:{range:BONUS_TAB+"!A1:A"+BONUS_MAX,first:1,max:BONUS_MAX,full:"the Bonus_Bets tab is full at row "+BONUS_MAX+"."},
+          writes:[{range:BONUS_TAB+"!A{r}:E{r}",values:[[day,bs.value,a,exp,val(nt)]]}], readBack:[BONUS_TAB+"!B{r}:C{r}"]});
+        bnForm=false; bnBusy=false; bnMsg={good:true,text:savedText(res,"Added a "+m2(a)+" bonus bet at "+bs.value+".")};
+        if(res.queued) renderBonus(); else await load();
+      }catch(e){ bnBusy=false; msg.textContent=errText(e); sv.disabled=false; }
+    };
+    box.append(f);
+  }
+  if(bonusCr&&bonusCr.length){ const d=el("details"); d.append(el("summary",null,"Bonus bets you've added ("+bonusCr.length+")"));
+    bonusCr.slice().reverse().forEach(c=>{ const cd=el("div","card"), tp=el("div","top"); tp.append(el("span","tag",c.book), el("span",null,"Got "+serialText(c.day)+(c.exp!=null?" · expires "+serialText(c.exp):"")));
+      const rw=el("div","row"), rm=el("button","btn alt",bnDel===c.row?"Tap again to remove":"Remove"); rm.type="button"; rm.disabled=bnBusy;
+      rm.onclick=async()=>{ if(bnDel!==c.row){ bnDel=c.row; renderBonus(); return; }
+        bnBusy=true; bnDel=null; renderBonus();
+        const rg=BONUS_TAB+"!A"+c.row+":E"+c.row, chg="that row changed since this page loaded, so I left it alone. Tap Refresh.";
+        try{ const res=await saveChange("bonusdel",c.row,"Remove "+c.book+" bonus bet "+m2(c.amt),{checks:c.raw.map((v,i)=>({range:rg,col:i,is:[v],msg:chg})),writes:[{range:rg,values:[["","","","",""]]}]});
+          bnMsg={good:true,text:savedText(res,"Removed the "+m2(c.amt)+" bonus bet at "+c.book+".")}; bnBusy=false; if(res.queued) renderBonus(); else await load(); }
+        catch(e){ bnMsg={text:errText(e)}; bnBusy=false; renderBonus(); } };
+      rw.append(rm); cd.append(tp, el("div","sel",m2(c.amt)), c.note?el("div","mu",c.note):"", rw); d.append(cd); });
+    box.append(d); }
+  if(used.length){ const d=el("details"); d.append(el("summary",null,"Bonus used on Wagers, all time"));
+    d.append(tableOf(used.map(u=>({book:u.book, amt:m2(u.amt), n:String(u.n)})),[["Book","book"],["Bonus used","amt"],["Bets","n"]])); box.append(d); }
 }
 // ---- Money view: record deposits and withdrawals, several at once, and see the log ----
 // A batch is a draft kept on this phone until saved. Its amounts are copied from the plan once, so they don't move while you
@@ -1289,19 +1545,22 @@ async function cfSave(){
   cfBusy=true; cfMsg=null; renderMoney();
   let wrote=false, start=null;
   try{
-    const cur=parseCashflow(await get(CF_TAB+"!A2:D"+CF_MAX_ROW),2);   // read the log again just before writing
+    const off=typeof navigator!=="undefined"&&navigator.onLine===false;
+    const cur=off?{entries:[],last:1}:parseCashflow(await get(CF_TAB+"!A2:D"+CF_MAX_ROW),2);   // read the log again just before writing
     if(cfAlreadyIn(cur,rows)){ cfDraft=null; cfKeep(); cfMsg={good:true,text:"These "+rows.length+" were already in your log, so I didn't add them again."}; }
     else{
       start=cur.last+1;
-      if(start+rows.length-1>CF_MAX_ROW) throw new Error("the Bankroll & Cashflow tab is full at row "+CF_MAX_ROW+"; add rows there first");
-      await put(CF_TAB+"!A"+start+":D"+(start+rows.length-1), rows); wrote=true;
-      const back=parseCashflow(await get(CF_TAB+"!A"+start+":D"+(start+rows.length-1)),start);
-      if(back.entries.length!==rows.length) throw new Error("only "+back.entries.length+" of "+rows.length+" lines read back");
+      const bid="cf"+cfDraft.made+"x"+hashStr(JSON.stringify(rows));   // the same batch always has the same id, so it can't go in twice
+      const res=await saveChange("cash","batch",rows.length+(rows.length===1?" transfer":" transfers")+" for "+cfDraft.date,{id:bid,
+        append:{range:CF_TAB+"!A2:D"+CF_MAX_ROW,first:2,max:CF_MAX_ROW,rows:rows.length,full:"the Bankroll & Cashflow tab is full at row "+CF_MAX_ROW+"; add rows there first"},
+        writes:[{range:CF_TAB+"!A{r}:D{rEnd}",values:rows}], readBack:[CF_TAB+"!A{r}:D{rEnd}"]}); wrote=true;
+      if(!res.queued&&!res.again){ const back=parseCashflow((res.back||[])[0]||[],res.row||start);
+        if(back.entries.length!==rows.length) throw new Error("only "+back.entries.length+" of "+rows.length+" lines read back"); }
       cfDraft=null; cfKeep();
-      cfMsg={good:true,text:"Saved "+rows.length+(rows.length===1?" transfer":" transfers")+" together. Your balances and the plan now count them."};
+      cfMsg={good:true,text:res.queued?savedText(res,rows.length+(rows.length===1?" transfer, saved":" transfers, saved together")+" on this phone."):"Saved "+rows.length+(rows.length===1?" transfer":" transfers")+" together. Your balances and the plan now count them."};
     }
   }catch(e){
-    cfMsg={text:errText(e)+(wrote||start?" Your draft is still here. Check the log below before saving again; Save won't add a batch twice when the last lines already match it.":"")};
+    cfMsg={text:errText(e)+((wrote||start)&&!canTx()?" Your draft is still here. Check the log below before saving again; Save won't add a batch twice when the last lines already match it.":wrote||start?" Your draft is still here; saving it again can't add it twice.":"")};
   }
   cfBusy=false;
   await load();
@@ -1309,10 +1568,10 @@ async function cfSave(){
 async function cfRemove(e){
   if(cfBusy) return; cfBusy=true; cfMsg=null; renderMoney();
   try{
-    const r=parseCashflow(await get(CF_TAB+"!A"+e.row+":D"+e.row),e.row).entries[0];
-    if(!r||r.type!==e.type||bookKey(r.book)!==bookKey(e.book)||Math.abs(r.amt-e.amt)>0.005) throw new Error("that row changed since this page loaded, so I left it alone; tap Refresh and look again");
-    await put(CF_TAB+"!A"+e.row+":D"+e.row,[["","","",""]]);
-    cfMsg={good:true,text:"Removed the "+e.type.toLowerCase()+" of "+usd(e.amt)+" at "+e.book+"."};
+    const rg=CF_TAB+"!A"+e.row+":D"+e.row, chg="that row changed since this page loaded, so I left it alone; tap Refresh and look again";
+    const res=await saveChange("cashdel",e.row,"Remove "+e.type.toLowerCase()+" "+usd(e.amt)+" at "+e.book,{
+      checks:(e.raw||[]).map((v,i)=>({range:rg,col:i,is:[v],msg:chg})), writes:[{range:rg,values:[["","","",""]]}]});
+    cfMsg={good:true,text:res.queued?savedText(res,"removing the "+e.type.toLowerCase()+" of "+usd(e.amt)+" at "+e.book+"."):"Removed the "+e.type.toLowerCase()+" of "+usd(e.amt)+" at "+e.book+"."};
   }catch(err){ cfMsg={text:errText(err)}; }
   cfDel=null; cfBusy=false; await load();
 }
@@ -1602,7 +1861,7 @@ function renderScans(){
   box.append(el("p","sub","Arizona time, read from the Schedule tab of your sheet, so a change there shows up here after the next refresh. Each time is when the timer starts the scan; new picks usually land a minute or two later. The 7:07 AM daily models run also does one scan."));
 }
 function tickScans(){
-  renderNextScan();
+  renderNextScan(); renderFresh();
   if(!sched||$("#v-scans").classList.contains("hidden")) return;
   const {next,last}=scanAround(sched,Date.now());
   if((next?next.ms:"")+"|"+(last?last.ms:"")!==schedKey){ renderScans(); return; }
@@ -1617,10 +1876,18 @@ $("#nextscan").onclick=()=>{ showView("scans"); renderScans(); window.scrollTo(0
 setInterval(()=>{ if(!document.hidden) tickScans(); },15000);
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) tickScans(); });
 if(location.hash==="#scans") showView("scans"); else if(location.hash==="#money") showView("money"); else if(location.hash==="#open") $("#t-open").click(); else if(location.hash==="#add") $("#t-add").click(); else if(location.hash==="#stats") $("#t-stats").click(); else if(location.hash==="#hist") $("#t-hist").click(); else if(location.hash==="#boost") $("#t-boost").click();
-renderRules(); renderAdd();
+// open straight away with what this phone saw last time; the sheet is read again right after
+{ let sn=null; try{ sn=JSON.parse(localStorage.getItem("btp.snap")||"null"); }catch(e){}
+  if(sn&&sn.scan){ try{ applyData(sn,true); renderAll(); }catch(e){ fresh=null; } } }
+renderRules(); renderAdd(); renderQueue();
+window.addEventListener("online",()=>{ renderFresh(); renderQueue(); if(mcp) load(); });
+window.addEventListener("offline",()=>{ renderFresh(); renderQueue(); });
 (window.claude?window.claude.use("mcp"):Promise.resolve(null)).then(m=>{
   if(!m){ status("This page needs your Google Sheets connection, which only works when you open it on claude.ai while signed in."); $("#stats").textContent="Not connected"; return; }
-  mcp=m; load(); setInterval(()=>{ if(!document.hidden&&!busy&&!openForm&&cashForm==null&&payForm==null&&!cfHold()) load(); },180000);
+  mcp=m; load();
+  if(mcp.hello) mcp.hello().then(()=>{ renderQueue(); flushQueue(); },()=>{});   // is your EdgeHound script on version 2 (one-step saves)?
+  // no refresh while a form is open, so a refresh never wipes what you're typing
+  setInterval(()=>{ if(!document.hidden&&!busy&&!qBusy&&!openForm&&!skipForm&&cashForm==null&&payForm==null&&!bnForm&&!bnBusy&&!cfHold()) load(); },180000);
 }).catch(()=>status("Couldn't start the Google Sheets connection here."));
 }
 </script>

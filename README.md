@@ -62,3 +62,17 @@ and push. The installed app picks up the new version the next time it opens.
 
 Features that need Claude itself (asking Claude, Claude-only connections) can't run here;
 everything that reads or writes the sheet does.
+
+## Script version 2: one-step saves and weak signal (Dec 2026)
+
+Version 2 of `apps-script/EdgeHound.gs` saves each change (a bet, a settle, a cash out, a skip, a batch of
+transfers, a bonus bet) in one request, under a lock, so the phone and the tablet can't write over each other.
+Each change carries an id, so a change that's sent twice (after a lost answer, or from the waiting list
+when the signal comes back) is saved only once. The app still works with version 1; it just saves step by step.
+
+To update: in the EdgeHound script, replace all of `Code.gs` with the new file, save, then
+**Deploy > Manage deployments > pencil (Edit) > Version: New version > Deploy**. The web app URL and the
+private key stay the same, so nothing changes on the phone or tablet.
+
+With version 2 the app also keeps working with no signal: it opens with the last data it loaded
+("Updated X min ago"), and anything you save waits on the phone and goes to the sheet once you're back online.
