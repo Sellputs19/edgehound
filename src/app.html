@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EdgeHound</title>
-<meta name="claude:search" content="EdgeHound, a phone app for a sports betting tracker. It lists new sharp-scan picks that fit a chosen price rule, logs a placed bet to a Google Sheet in one tap, and settles open bets as win, loss, push or cash out. Its Stats tab maps which days and hours edges show up and how long they last, and a header button counts down to the next scheduled scan and opens the weekly scan schedule. Looks like a clean medicine-box label with green and pink blocks. Also called a bet logger or wager tracker.">
+<meta name="claude:search" content="EdgeHound, a phone app for a sports betting tracker. It lists new sharp-scan picks that fit a chosen price rule, logs a placed bet to a Google Sheet in one tap, and settles open bets as win, loss, push or cash out, and records sportsbook deposits and withdrawals, several at once. Its Stats tab maps which days and hours edges show up and how long they last, and a header button counts down to the next scheduled scan and opens the weekly scan schedule. Looks like a clean medicine-box label with green and pink blocks. Also called a bet logger or wager tracker.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -97,6 +97,9 @@ summary::-webkit-details-marker{display:none}summary::after{content:"▸";margin
 .scl div.past{opacity:.55}.scl div.nx{background:var(--green);color:#fff;font-weight:600}
 .scl small{font-size:13px}
 .wk{font-size:15px;line-height:1.55}
+/* Money view: deposit and withdrawal lines */
+.mvg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card.mv.off{opacity:.6}
 @media(max-width:380px){nav button{font-size:14px}.big b{font-size:18px}th,td{padding:7px 5px}}
 @media(prefers-reduced-motion:no-preference){.card{transition:border-color .2s}}
 </style>
@@ -146,6 +149,7 @@ summary::-webkit-details-marker{display:none}summary::after{content:"▸";margin
 <section id="v-hist" class="hidden"><div id="hist"><p class="empty">Loading…</p></div></section>
 <section id="v-stats" class="hidden"><div id="statsview"><p class="empty">Loading stats…</p></div></section>
 <section id="v-scans" class="hidden"><div id="scansview"><p class="empty">Loading the scan schedule…</p></div></section>
+<section id="v-money" class="hidden"><div id="moneyview"><p class="empty">Loading your deposits and withdrawals…</p></div></section>
 <p class="foot" id="foot">Phone alerts still come from your scan on Telegram. This page reads and writes Betting Tracker Pro through your Google Sheets connection.</p>
 </main>
 <script>
@@ -600,7 +604,43 @@ function parseEdge(v){
   }
   return out;
 }
-if(typeof module!=="undefined") module.exports={suggestedStake,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
+// ---- Money: deposits and withdrawals, logged on the Bankroll & Cashflow tab (Date | Type | Sportsbook | Amount).
+// The Dashboard's book balances (and so the transfer plan) add deposits and take off withdrawals from this log, so one entry here moves both.
+const CF_BOOKS = ["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Hard Rock Bet","Bally Bet","theScore Bet"];   // the tab's own dropdown names
+function cfBook(b){ const k=bookKey(b); return CF_BOOKS.find(x=>bookKey(x)===k)||String(b||"").trim(); }
+function cfType(t){ t=String(t||"").trim().toLowerCase(); return /^dep/.test(t)?"Deposit":/^with/.test(t)?"Withdrawal":""; }
+function cfDaySerial(ymd){ const m=String(ymd||"").match(/^(\d{4})-(\d\d)-(\d\d)$/); return m?Date.UTC(+m[1],m[2]-1,+m[3])/86400e3+25569:null; }
+function cfAmt(v){ const n=num(v); return n!=null&&n>0&&n<1e6?Math.round(n*100)/100:null; }
+function parseCashflow(values, firstRow){ // rows of A:D starting at firstRow; blank rows are skipped, last = last row with anything in A:D
+  const out={entries:[], last:firstRow-1};
+  (values||[]).forEach((r,i)=>{ const row=firstRow+i, a=r&&r[0]!=null?String(r[0]).trim():"", b=r&&r[1]!=null?String(r[1]).trim():"", c=r&&r[2]!=null?String(r[2]).trim():"", d=r&&r[3]!=null?String(r[3]).trim():"";
+    if(!(a||b||c||d)) return; out.last=row;
+    const type=cfType(b), amt=num(d); if(!type||amt==null) return;
+    out.entries.push({row, date:a, day:dateSerial(a), type, book:cfBook(c), amt:Math.round(amt*100)/100}); });
+  return out;
+}
+// the rows a batch writes: only ticked lines with a type, book and amount over 0
+function cfBatchRows(lines, serial){ return (lines||[]).filter(x=>x.on&&cfType(x.type)&&x.book&&cfAmt(x.amt)!=null).map(x=>[serial, cfType(x.type), cfBook(x.book), cfAmt(x.amt)]); }
+// a batch is already in the log when the last rows there match it line for line (a save whose answer got lost)
+function cfAlreadyIn(cur, rows){
+  if(!rows.length||cur.entries.length<rows.length) return false;
+  const tail=cur.entries.slice(-rows.length);
+  return rows.every((r,i)=>tail[i].day===Math.floor(r[0])&&tail[i].type===r[1]&&bookKey(tail[i].book)===bookKey(r[2])&&Math.abs(tail[i].amt-r[3])<0.005);
+}
+// the transfer plan as batch lines: withdrawals first, then deposits, all ticked
+function cfFromPlan(p){
+  const ln=(type,x)=>({type, book:cfBook(x.book), amt:x.amt, plan:x.amt, on:true});
+  return (p.outs||[]).map(x=>ln("Withdrawal",x)).concat((p.ins||[]).map(x=>ln("Deposit",x)));
+}
+// money in and out per book and in all
+function cfTotals(entries){
+  const by={}, t={dep:0,wd:0};
+  (entries||[]).forEach(e=>{ const k=bookKey(e.book), x=by[k]=by[k]||{key:k,book:cfBook(e.book),dep:0,wd:0,n:0};
+    if(e.type==="Deposit"){ x.dep+=e.amt; t.dep+=e.amt; } else { x.wd+=e.amt; t.wd+=e.amt; } x.n++; });
+  const r2=n=>Math.round(n*100)/100;
+  return {books:Object.values(by).map(x=>({...x,dep:r2(x.dep),wd:r2(x.wd),net:r2(x.dep-x.wd)})), dep:r2(t.dep), wd:r2(t.wd), net:r2(t.dep-t.wd)};
+}
+if(typeof module!=="undefined") module.exports={parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
 
 </script>
 <script>
@@ -642,8 +682,10 @@ async function load(){
     wagers=parseWagers(await get(`Wagers!A${wFirst}:AA${lastRow}`),wFirst);
     try{ skips=parseSkips(await get("Skips!A2:N1000")); }catch(e){ skips={}; }
     const schP=get("Schedule!A1:C30").then(v=>({v}),e=>({e}));
+    const cfP=get(CF_TAB+"!A2:D"+CF_MAX_ROW).then(v=>({v}),e=>({e}));
     try{ const [dv,ev]=await Promise.all([get("Dashboard!A1:L45"),get("Edge!A1:H60")]); dash=parseDashboard(dv); edge=parseEdge(ev); statsErr=""; }catch(e){ statsErr=errText(e); }
     { const sr=await schP; if(sr.e) schedErr=errText(sr.e); else { sched=parseSchedule(sr.v); schedErr=""; } }
+    { const r=await cfP; if(r.e) cfErr=errText(r.e); else { cf=parseCashflow(r.v,2); cfErr=""; } }
     renderAll(); store.set("seen",Date.now());
   }catch(e){ status(errText(e)); renderStats(); }
 }
@@ -1141,7 +1183,7 @@ function usd0(n){ return "$"+Math.round(n).toLocaleString("en-US"); }
 function planView(box, m){
   const p=transferPlan(dash), dn=m(/^Days of picks to count/);
   box.append(el("h2",null,"Weekly transfer plan"));
-  if(!p.ins.length&&!p.outs.length){ box.append(el("p","sub","Every book is within $"+PLAN_MIN+" of its target, so there's nothing to move this week.")); return; }
+  if(!p.ins.length&&!p.outs.length){ box.append(el("p","sub","Every book is within $"+PLAN_MIN+" of its target, so there's nothing to move this week.")); moneyButtons(box,false); return; }
   box.append(el("p","sub","From your Dashboard's cash per book"+(dn?" (picks from the last "+dn.value+" days)":"")+". Take money out first, then put it in. Moves under $"+PLAN_MIN+" are left alone. It changes as bets settle, so once a week is enough. You make every transfer yourself."));
   const tiles=el("div","big"), tile=(v,l)=>{ const d=el("div"); d.append(el("b",null,v),el("small",null,l)); tiles.append(d); };
   tile(usd0(p.tout),"Take out"); tile(usd0(p.tin),"Put in");
@@ -1151,6 +1193,7 @@ function planView(box, m){
   if(p.outs.length){ box.append(el("p","sub","1. Take out")); box.append(tableOf(p.outs.map(x=>({book:x.book, amt:usd0(x.amt), note:x.later?"about $"+x.later+" more after open bets settle":(num(x.days)==null?"no picks here now":"")})),cols)); }
   if(p.ins.length){ box.append(el("p","sub",(p.outs.length?"2. ":"")+"Put in (the book that runs out first is on top)")); box.append(tableOf(p.ins.map(x=>({book:x.book, amt:usd0(x.amt), note:x.days!=null?"cash covers "+x.days+(x.days===1?" day":" days")+" of bets"+(x.days<3?", low":""):""})),cols)); }
   box.append(el("p","sub","Each book keeps at least one max bet ($"+maxBet+"). Hard Rock is back from Dec 21 (no college basketball); its share is estimated from its Nov 11 to Dec 1 picks until it has 30 days of new ones. Your phone alerts also say LOW CASH when a book can't cover the suggested bet."));
+  moneyButtons(box,true);
 }
 function sign(v){ const t=String(v||"").replace(/[$,%u\s]/g,""); const n=parseFloat(t); return isNaN(n)||n===0?"":(n>0?"pos":"neg"); }
 function tableOf(rows,cols,mineTest){
@@ -1188,6 +1231,144 @@ function renderStatsView(){
   if(dash.moves.length){ const d=el("details"), now=Date.now(), rows=cashRows(dash,now); d.append(el("summary",null,"Cash per book"));
     d.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out."+(hiddenBook("theScore Bet",now)?" Hidden here: theScore.":"")+" Hard Rock's picks are estimated from its Nov 11 to Dec 1 scan picks (no college basketball) until it has 30 days of new ones. Total counts the books shown."));
     d.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]],r=>r.total)); box.append(d); }
+}
+// ---- Money view: record deposits and withdrawals, several at once, and see the log ----
+// A batch is a draft kept on this phone until saved. Its amounts are copied from the plan once, so they don't move while you
+// type, and the page doesn't refresh itself while the draft is open. Save writes every line in one go, then reloads once.
+const CF_TAB="'Bankroll & Cashflow'", CF_MAX_ROW=1000;
+let cf=null, cfErr="", cfBusy=false, cfMsg=null, cfDel=null, cfAll=false, cfDraft=store.get("cfDraft",null);
+function cfKeep(){ store.set("cfDraft",cfDraft); }
+function cfHold(){ return cfBusy||(cfDraft&&cfDraft.lines.length&&!$("#v-money").classList.contains("hidden")); }
+function cfStart(fromPlan){
+  if(cfDraft&&cfDraft.lines.length) return;
+  const now=Date.now();
+  cfDraft={made:now, plan:!!fromPlan, date:azDay(now), lines:fromPlan&&dash?cfFromPlan(transferPlan(dash)):[]};
+  if(!cfDraft.lines.length) cfDraft.lines.push({type:"Deposit", book:CF_BOOKS[0], amt:"", plan:null, on:true});
+  cfMsg=null; cfKeep();
+}
+function openMoney(fromPlan){ if(fromPlan) cfStart(true); showView("money"); renderMoney(); window.scrollTo(0,0); }
+function moneyButtons(box, hasPlan){
+  const row=el("div","row"), n=cfDraft&&cfDraft.lines.length;
+  if(n||hasPlan){ const rec=el("button","btn",n?"Finish recording ("+n+")":"Record these moves"); rec.type="button"; rec.onclick=()=>openMoney(true); row.append(rec); }
+  const log=el("button","btn alt","Deposits and withdrawals"); log.type="button"; log.onclick=()=>openMoney(false);
+  row.append(log); box.append(row);
+}
+function cfFree(book){ const k=bookKey(book), b=dash&&(dash.books||[]).find(x=>bookKey(x.book)===k); return b?num(b.bal):null; }
+function cfLineCard(x, i, redraw){
+  const c=el("div","card mv"+(x.on?"":" off")), f=el("div","mvg");
+  const top=el("div","top full"), chk=el("label","chk"), cb=el("input"); cb.type="checkbox"; cb.checked=!!x.on;
+  cb.onchange=()=>{ x.on=cb.checked; cfKeep(); redraw(); }; chk.append(cb, x.on?"Include":"Left out");
+  const rm=el("button","chip","Remove line"); rm.type="button"; rm.onclick=()=>{ cfDraft.lines.splice(i,1); cfKeep(); redraw(); };
+  top.append(chk, rm); f.append(top);
+  const tl=el("label",null,"Type"), ts=el("select"); [["Withdrawal","Take out (withdrawal)"],["Deposit","Put in (deposit)"]].forEach(([v,t])=>{ const o=el("option",null,t); o.value=v; ts.append(o); });
+  ts.value=x.type; ts.onchange=()=>{ x.type=ts.value; cfKeep(); redraw(); }; tl.append(ts);
+  const bl=el("label",null,"Book"), bs=el("select"); CF_BOOKS.forEach(b=>{ const o=el("option",null,b); o.value=b; bs.append(o); });
+  bs.value=cfBook(x.book); bs.onchange=()=>{ x.book=bs.value; cfKeep(); redraw(); }; bl.append(bs);
+  const al=inp("Amount ($)",x.amt==null?"":String(x.amt),"decimal"), ai=al.querySelector("input"); al.classList.add("full");
+  const nt=el("p","mu full"), upd=()=>{ const notes=[];
+    if(x.plan!=null) notes.push("Plan said "+usd0(x.plan)+".");
+    const a=cfAmt(x.amt), free=x.type==="Withdrawal"?cfFree(x.book):null;
+    if(String(x.amt==null?"":x.amt).trim()!==""&&a==null) notes.push("Type an amount over $0.");
+    if(a!=null&&free!=null&&a>free+0.005) notes.push(cfBook(x.book)+" shows "+usd(free)+" of free cash, so this is more than it holds right now.");
+    nt.textContent=notes.join(" "); nt.classList.toggle("hidden",!notes.length); };
+  ai.oninput=()=>{ x.amt=ai.value; cfKeep(); upd(); cfTotalsLine(); };   // no redraw while typing, so a tap on Save right after still lands
+  f.append(tl,bl,al,nt); upd();
+  c.append(f); return c;
+}
+function cfTotalsLine(){
+  const s=$("#cf-sum"), b=$("#cf-save"); if(!s||!cfDraft) return;
+  const rows=cfBatchRows(cfDraft.lines,0), out=rows.filter(r=>r[1]==="Withdrawal").reduce((t,r)=>t+r[3],0), inn=rows.filter(r=>r[1]==="Deposit").reduce((t,r)=>t+r[3],0);
+  s.textContent=rows.length?"Saving "+rows.length+(rows.length===1?" line":" lines")+": "+[out?"take out "+usd(out):"",inn?"put in "+usd(inn):""].filter(Boolean).join(", ")+"."+(inn>out?" That's "+usd(inn-out)+" more from your bank.":out>inn?" That leaves "+usd(out-inn)+" for your bank.":""):"Nothing ticked with an amount yet.";
+  if(b){ b.disabled=cfBusy||!rows.length; b.textContent=cfBusy?"Saving…":rows.length?"Save all "+rows.length:"Save"; }
+}
+async function cfSave(){
+  if(cfBusy||!cfDraft) return;
+  const serial=cfDaySerial(cfDraft.date), rows=cfBatchRows(cfDraft.lines,serial);
+  if(serial==null){ cfMsg={text:"Pick the date of the transfers first."}; renderMoney(); return; }
+  if(!rows.length) return;
+  cfBusy=true; cfMsg=null; renderMoney();
+  let wrote=false, start=null;
+  try{
+    const cur=parseCashflow(await get(CF_TAB+"!A2:D"+CF_MAX_ROW),2);   // read the log again just before writing
+    if(cfAlreadyIn(cur,rows)){ cfDraft=null; cfKeep(); cfMsg={good:true,text:"These "+rows.length+" were already in your log, so I didn't add them again."}; }
+    else{
+      start=cur.last+1;
+      if(start+rows.length-1>CF_MAX_ROW) throw new Error("the Bankroll & Cashflow tab is full at row "+CF_MAX_ROW+"; add rows there first");
+      await put(CF_TAB+"!A"+start+":D"+(start+rows.length-1), rows); wrote=true;
+      const back=parseCashflow(await get(CF_TAB+"!A"+start+":D"+(start+rows.length-1)),start);
+      if(back.entries.length!==rows.length) throw new Error("only "+back.entries.length+" of "+rows.length+" lines read back");
+      cfDraft=null; cfKeep();
+      cfMsg={good:true,text:"Saved "+rows.length+(rows.length===1?" transfer":" transfers")+" together. Your balances and the plan now count them."};
+    }
+  }catch(e){
+    cfMsg={text:errText(e)+(wrote||start?" Your draft is still here. Check the log below before saving again; Save won't add a batch twice when the last lines already match it.":"")};
+  }
+  cfBusy=false;
+  await load();
+}
+async function cfRemove(e){
+  if(cfBusy) return; cfBusy=true; cfMsg=null; renderMoney();
+  try{
+    const r=parseCashflow(await get(CF_TAB+"!A"+e.row+":D"+e.row),e.row).entries[0];
+    if(!r||r.type!==e.type||bookKey(r.book)!==bookKey(e.book)||Math.abs(r.amt-e.amt)>0.005) throw new Error("that row changed since this page loaded, so I left it alone; tap Refresh and look again");
+    await put(CF_TAB+"!A"+e.row+":D"+e.row,[["","","",""]]);
+    cfMsg={good:true,text:"Removed the "+e.type.toLowerCase()+" of "+usd(e.amt)+" at "+e.book+"."};
+  }catch(err){ cfMsg={text:errText(err)}; }
+  cfDel=null; cfBusy=false; await load();
+}
+function renderMoney(){
+  const box=$("#moneyview"); if(!box) return; box.textContent="";
+  const back=el("button","chip","‹ Stats"); back.type="button"; back.onclick=()=>{ showView("stats"); window.scrollTo(0,0); };
+  const bar=el("div","bar"); bar.append(back); box.append(bar);
+  box.append(el("h2",null,"Deposits and withdrawals"));
+  box.append(el("p","sub","Your log on the Bankroll & Cashflow tab. Your book balances and the transfer plan are worked out from it, so record a move here once you've made it and both update. This only records money you move yourself."));
+  if(cfMsg){ box.append(el("div","msg"+(cfMsg.good?" good":""),cfMsg.text)); }
+  // batch entry
+  box.append(el("h2",null,"Record transfers"));
+  if(!cfDraft||!cfDraft.lines.length){
+    const p=dash?transferPlan(dash):null, n=p?p.ins.length+p.outs.length:0, row=el("div","row");
+    const fp=el("button","btn",n?"Fill from the plan ("+n+(n===1?" move)":" moves)"):"Fill from the plan"); fp.type="button"; fp.disabled=!n;
+    fp.onclick=()=>{ cfDraft=null; cfStart(true); renderMoney(); };
+    const hand=el("button","btn alt","Add one by hand"); hand.type="button"; hand.onclick=()=>{ cfDraft=null; cfStart(false); renderMoney(); };
+    row.append(fp,hand); box.append(row);
+    box.append(el("p","sub",n?"Fill from the plan copies this week's moves, each ticked, so you can change an amount or untick one before you save them all at once.":dash?"The plan has nothing to move right now, but you can still add a deposit or withdrawal by hand.":"Loading the plan…"));
+  } else {
+    const d=cfDraft, redraw=()=>renderMoney();
+    box.append(el("p","sub",(d.plan?"Copied from the transfer plan at "+azText(d.made,true)+". ":"")+"These amounts stay as you set them, even if bets settle, until you save. Nothing goes to the sheet until you tap Save, and then every ticked line goes in together."));
+    const dl=el("label",null,"Date of these transfers"), di=el("input"); di.type="date"; di.value=d.date||azDay(Date.now()); di.onchange=()=>{ d.date=di.value; cfKeep(); }; dl.append(di); dl.style.marginBottom="10px"; box.append(dl);
+    d.lines.forEach((x,i)=>box.append(cfLineCard(x,i,redraw)));
+    const add=el("button","btn alt","Add a line"); add.type="button"; add.onclick=()=>{ d.lines.push({type:"Deposit", book:CF_BOOKS[0], amt:"", plan:null, on:true}); cfKeep(); redraw(); };
+    const r1=el("div","row"); r1.append(add); box.append(r1);
+    const sum=el("p","wk"); sum.id="cf-sum"; box.append(sum);
+    const r2=el("div","row"), save=el("button","btn","Save"); save.id="cf-save"; save.type="button"; save.onclick=cfSave;
+    const drop=el("button","btn pink","Discard draft"); drop.type="button"; drop.disabled=cfBusy;
+    drop.onclick=()=>{ if(drop.dataset.sure){ cfDraft=null; cfKeep(); cfMsg=null; redraw(); } else { drop.dataset.sure="1"; drop.textContent="Tap again to discard"; } };
+    r2.append(save,drop); box.append(r2); cfTotalsLine();
+  }
+  // the log
+  if(cfErr&&!cf){ box.append(el("p","empty",cfErr)); return; }
+  if(!cf){ box.append(el("p","empty","Loading your log…")); return; }
+  const t=cfTotals(cf.entries), big=el("div","big"), tile=(v,l)=>{ const x=el("div"); x.append(el("b",null,v),el("small",null,l)); big.append(x); };
+  tile(usd0(t.dep),"Put in"); tile(usd0(t.wd),"Taken out"); tile(usd0(t.net),"Net put in"); fitTiles(big);
+  box.append(el("h2",null,"Your log")); box.append(big);
+  const cashNow=dash?(dash.books||[]).reduce((s,b)=>s+(num(b.bal)||0),0):null, openNow=dash?(dash.moves||[]).reduce((s,m)=>s+(num(m.open)||0),0):0;
+  if(cashNow!=null){ const res=Math.round((cashNow+openNow-t.net)*100)/100;
+    box.append(el("p","sub","Your books hold "+usd(cashNow)+(openNow?" plus "+usd(openNow)+" in open bets":"")+", so you're "+(res>=0?"up ":"down ")+usd(Math.abs(res))+" on the "+usd(t.net)+" you've put in.")); }
+  const list=cf.entries.slice().reverse(), show=cfAll?list:list.slice(0,15);
+  if(!list.length) box.append(el("p","empty","No deposits or withdrawals logged yet."));
+  show.forEach(e=>{ const c=el("div","card"), tp=el("div","top"); tp.append(el("span","tag",e.type==="Deposit"?"Put in":"Taken out"), el("span",null,e.date));
+    const s=el("div","sel",(e.type==="Deposit"?"+":"-")+usd(e.amt)); s.classList.add(e.type==="Deposit"?"pos":"neg");
+    const row=el("div","row"), rm=el("button","btn alt",cfDel===e.row?"Tap again to remove":"Remove"); rm.type="button"; rm.disabled=cfBusy;
+    rm.onclick=()=>{ if(cfDel===e.row) cfRemove(e); else { cfDel=e.row; renderMoney(); } };
+    row.append(rm); if(cfDel===e.row){ const no=el("button","btn alt","Keep it"); no.type="button"; no.onclick=()=>{ cfDel=null; renderMoney(); }; row.append(no); }
+    c.append(tp,s,el("div","mu",e.book),row); box.append(c); });
+  if(list.length>15&&!cfAll){ const more=el("button","btn alt","Show all "+list.length); more.type="button"; more.onclick=()=>{ cfAll=true; renderMoney(); }; box.append(more); }
+  if(t.books.length){ const dt=el("details"); dt.append(el("summary",null,"By book"));
+    const bal={}, opn={}; if(dash){ (dash.books||[]).forEach(b=>{ bal[bookKey(b.book)]=num(b.bal); }); (dash.moves||[]).forEach(m=>{ opn[bookKey(m.book)]=num(m.open)||0; }); }
+    const rows=t.books.sort((a,b)=>b.net-a.net).map(b=>{ const res=bal[b.key]!=null?Math.round((bal[b.key]+(opn[b.key]||0)-b.net)*100)/100:null;
+      return {book:b.book, dep:usd0(b.dep), wd:usd0(b.wd), net:usd0(b.net), res:res==null?"":(res>0?"+":"")+usd(res).replace(".00","")}; });
+    dt.append(el("p","sub","Up or down is the book's cash now plus open bets, minus what you've put in there."));
+    dt.append(tableOf(rows,[["Book","book"],["In","dep"],["Out","wd"],["Net in","net"],["Up/down","res",1]])); box.append(dt); }
 }
 // ---- Boost tab: what a profit or odds boost is worth against Pinnacle's no-vig price ----
 let boostPinRows=null, boostPinErr="", boostPinBusy=false, boostPinPick=null, boostBuilt=false;
@@ -1428,18 +1609,18 @@ function tickScans(){
   const s=$("#sc-next-s"); if(s&&next) s.textContent=(azDayStart(next.ms).ms!==azDayStart(Date.now()).ms?DAY_NAMES[next.d]+", ":"")+untilText(next.ms-Date.now());
   const n=document.querySelector("#scansview .scl .nx > small"); if(n&&next) n.textContent=untilText(next.ms-Date.now());
 }
-function renderAll(){ renderStats(); renderRules(); renderPicks(); renderOpen(); renderHistory(); renderAdd(); renderStatsView(); renderNextScan(); renderScans(); }
-const tabs={picks:"#v-picks",open:"#v-open",add:"#v-add",boost:"#v-boost",hist:"#v-hist",stats:"#v-stats",scans:"#v-scans"};
+function renderAll(){ renderStats(); renderRules(); renderPicks(); renderOpen(); renderHistory(); renderAdd(); renderStatsView(); renderNextScan(); renderScans(); renderMoney(); }
+const tabs={picks:"#v-picks",open:"#v-open",add:"#v-add",boost:"#v-boost",hist:"#v-hist",stats:"#v-stats",scans:"#v-scans",money:"#v-money"};
 function showView(k){ Object.keys(tabs).forEach(j=>{ $(tabs[j]).classList.toggle("hidden",j!==k); const t=$("#t-"+j); if(t) t.setAttribute("aria-selected",String(j===k)); }); location.hash=k==="picks"?"":k; }
 Object.keys(tabs).forEach(k=>{ const t=$("#t-"+k); if(t) t.onclick=()=>showView(k); });
 $("#nextscan").onclick=()=>{ showView("scans"); renderScans(); window.scrollTo(0,0); };
 setInterval(()=>{ if(!document.hidden) tickScans(); },15000);
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) tickScans(); });
-if(location.hash==="#scans") showView("scans"); else if(location.hash==="#open") $("#t-open").click(); else if(location.hash==="#add") $("#t-add").click(); else if(location.hash==="#stats") $("#t-stats").click(); else if(location.hash==="#hist") $("#t-hist").click(); else if(location.hash==="#boost") $("#t-boost").click();
+if(location.hash==="#scans") showView("scans"); else if(location.hash==="#money") showView("money"); else if(location.hash==="#open") $("#t-open").click(); else if(location.hash==="#add") $("#t-add").click(); else if(location.hash==="#stats") $("#t-stats").click(); else if(location.hash==="#hist") $("#t-hist").click(); else if(location.hash==="#boost") $("#t-boost").click();
 renderRules(); renderAdd();
 (window.claude?window.claude.use("mcp"):Promise.resolve(null)).then(m=>{
   if(!m){ status("This page needs your Google Sheets connection, which only works when you open it on claude.ai while signed in."); $("#stats").textContent="Not connected"; return; }
-  mcp=m; load(); setInterval(()=>{ if(!document.hidden&&!busy&&!openForm&&cashForm==null&&payForm==null) load(); },180000);
+  mcp=m; load(); setInterval(()=>{ if(!document.hidden&&!busy&&!openForm&&cashForm==null&&payForm==null&&!cfHold()) load(); },180000);
 }).catch(()=>status("Couldn't start the Google Sheets connection here."));
 }
 </script>
