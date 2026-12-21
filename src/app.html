@@ -204,12 +204,14 @@ function weekGroups(s){
 const SC = {logged:0,sport:1,gdate:2,matchup:3,market:4,sel:5,book:6,price:7,fair:8,edge:9,result:13,close:11,clv:12,event:15,start:16,line:17,side:18,placed:19,book2:20,price2:21,edge2:22,placed2:23};
 // what the live scan sends to Telegram (scan.py: NOTIFY_MIN/MAX_PRICE, SPREAD_ALERTS=True since Dec 20, NOTIFY_HOURS=36, ALERT_BOOK_OFF_FROM; every logged pick already has 1.5%+ edge at an allowed book)
 const TG_OFF = {"theScore Bet": Date.UTC(2026,11,21,1,0)};   // Sun Dec 20, 6 PM Arizona
+// Hard Rock Bet is back in the scan from Dec 21 for every sport except college basketball (scan.py HARD_ROCK_SKIP_SPORTS)
+const TG_NO_SPORT = {"Hard Rock Bet": ["ncaab"]};
 const TG_SOCCER = ["epl","mls","laliga","bundes","seriea","ligue1","ucl","uel","ered","champ","uecl","unl","euroq"];
 // scan.py alert_max_price: soccer moneylines (3-way) alert up to +300 since Dec 20; everything else up to +200
 function tgMax(p){ return TG_SOCCER.includes(String(p.sport).toLowerCase())&&p.market==="Moneyline"?300:200; }
 const RULES = {
-  tg: {name:"My Telegram alerts", note:"what your phone gets now: -175 to +200 (soccer moneylines to +300), all bet types, games within 36 hours of the scan, no theScore picks from Sun 12/20 6 PM",
-    test:p=>p.price>=-175&&p.price<=tgMax(p)&&!(TG_OFF[p.book]&&p.loggedMs!=null&&p.loggedMs>=TG_OFF[p.book])&&!(p.loggedMs&&p.startMs&&p.startMs-p.loggedMs>36*3600e3)},
+  tg: {name:"My Telegram alerts", note:"what your phone gets now: -175 to +200 (soccer moneylines to +300), all bet types, games within 36 hours of the scan, no theScore picks from Sun 12/20 6 PM, Hard Rock in every sport but college basketball",
+    test:p=>p.price>=-175&&p.price<=tgMax(p)&&!(TG_OFF[p.book]&&p.loggedMs!=null&&p.loggedMs>=TG_OFF[p.book])&&!((TG_NO_SPORT[p.book]||[]).includes(String(p.sport).toLowerCase()))&&!(p.loggedMs&&p.startMs&&p.startMs-p.loggedMs>36*3600e3)},
   A: {name:"Rule A", note:"-175 to +150", test:p=>p.price>=-175&&p.price<=150},
   B: {name:"Rule B", note:"-175 to +200", test:p=>p.price>=-175&&p.price<=200},
   C: {name:"Rule C", note:"B, no spreads", test:p=>p.price>=-175&&p.price<=200&&p.market!=="Spread"},
@@ -390,12 +392,14 @@ function payout(odds, stake){ if(!odds||!stake) return 0; return odds>0?stake*od
 const ODDS_KEY = {nhl:"icehockey_nhl",nfl:"americanfootball_nfl",ncaaf:"americanfootball_ncaaf",ncaab:"basketball_ncaab",nba:"basketball_nba",ahl:"icehockey_ahl",euroleague:"basketball_euroleague",
   epl:"soccer_epl",mls:"soccer_usa_mls",laliga:"soccer_spain_la_liga",bundes:"soccer_germany_bundesliga",seriea:"soccer_italy_serie_a",ligue1:"soccer_france_ligue_one",ucl:"soccer_uefa_champs_league",
   uel:"soccer_uefa_europa_league",ered:"soccer_netherlands_eredivisie",champ:"soccer_efl_champ",uecl:"soccer_uefa_europa_conference_league",unl:"soccer_uefa_nations_league",euroq:"soccer_uefa_euro_qualification"};
-// Pinnacle + your 8 books + one second sharp = 10 books = billed as 1 region, so 1 credit for 1 market
-const LIVE_BOOKS = "pinnacle,fanduel,draftkings,betmgm,fanatics,betrivers,williamhill_us,ballybet,espnbet";
+// Pinnacle + your 8 books + one second sharp = 10 books = billed as 1 region, so 1 credit for 1 market.
+// Same books as scan.py books_for: Hard Rock takes theScore's place, except college basketball (no Hard Rock there)
+const LIVE_BOOKS_BASE = "pinnacle,fanduel,draftkings,betmgm,fanatics,betrivers,williamhill_us,ballybet";
+function liveBooks(sk){ return LIVE_BOOKS_BASE+(sk==="basketball_ncaab"?",espnbet":",hardrockbet"); }
 function liveArgs(p){
   const sk=ODDS_KEY[String(p.sport).toLowerCase()], mk={Moneyline:"h2h",Spread:"spreads",Total:"totals"}[p.market];
   if(!sk||!mk||!/^[a-zA-Z0-9]{8,64}$/.test(String(p.event||""))) return null;
-  return {sport:sk, event:String(p.event), market:mk, books:LIVE_BOOKS+","+(sk.startsWith("soccer_")||sk==="basketball_euroleague"?"betfair_ex_uk":"circasports")};
+  return {sport:sk, event:String(p.event), market:mk, books:liveBooks(sk)+","+(sk.startsWith("soccer_")||sk==="basketball_euroleague"?"betfair_ex_uk":"circasports")};
 }
 function liveFormula(a, tapMs){ return `=BTP_PRICE("${a.sport}","${a.event}","${a.market}","${a.books}",${Math.round(tapMs)})`; }
 // Shin de-vig, same as scan.py
@@ -479,7 +483,7 @@ function liveErrText(v){ v=String(v||""); const k=v.replace(/^ERR:/,"").split(" 
   if(k==="http") return "The Odds API answered with error "+v.split(" ")[1]+(v.split(" ")[1]==="401"?" (the key in the script looks wrong).":".");
   if(k==="fetch") return "The sheet couldn't reach the Odds API just now. Try again.";
   return LIVE_ERR[k]||("The price check failed: "+v.slice(0,80)); }
-// suggested stake: half Kelly on the pick's edge vs Pinnacle, capped at your unit, in $5 steps, never under $5 (same rule as the Telegram alert, scan.py suggested_stake)
+// suggested stake: half Kelly on the pick's edge vs Pinnacle, capped at the Dashboard's Max bet (F29, $150 from Dec 20), in $5 steps, never under $5 (same rule as the Telegram alert, scan.py suggested_stake)
 function suggestedStake(price, edgePct, bank, cap){ if(price==null||!(edgePct>0)||!(bank>0)||!(cap>=5)) return null; const b=toDec(price)-1; if(!(b>0)) return null;
   const s=5*Math.round(Math.min(bank*0.5*edgePct/100/b, cap)/5); return Math.max(5, Math.min(s, 5*Math.floor(cap/5))); }
 
@@ -604,7 +608,7 @@ if(typeof module!=="undefined") module.exports={suggestedStake,sportName,sportLi
 const $=s=>document.querySelector(s), el=(t,c,txt)=>{const e=document.createElement(t); if(c) e.className=c; if(txt!=null) e.textContent=txt; return e;};
 const store={get(k,d){try{const v=localStorage.getItem("btp."+k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem("btp."+k,JSON.stringify(v));}catch(e){}}};
 let dash=null, edge=null, statsErr="", sched=null, schedErr="", schedKey="";
-let skips={}, skipForm=null, mcp=null, unit=75, bankroll=null, picks=[], scanRaw=[], wagers=[], wFirst=2, lastRow=1, rule=store.get("rule","tg"), openForm=null, busy=false;
+let skips={}, skipForm=null, mcp=null, unit=75, maxBet=150, bankroll=null, picks=[], scanRaw=[], wagers=[], wFirst=2, lastRow=1, rule=store.get("rule","tg"), openForm=null, busy=false;
 const seenBefore=store.get("seen",0);
 
 function status(text, good){ const s=$("#status"); s.textContent=""; if(text){ const m=el("div","msg"+(good?" good":""),text); s.append(m);} }
@@ -631,8 +635,8 @@ const putF=(range,formulas)=>call("update_formulas",{spreadsheetId:SHEET,range,f
 async function load(){
   status("");
   try{
-    const [scan,colA,u,bk]=await Promise.all([get("Sharp_Scan!A2:X250"),get("Wagers!A1:A1000"),get("Dashboard!F26"),get("Dashboard!A1:B20")]);
-    scanRaw=scan; picks=parsePicks(scan); lastRow=lastFilledRow(colA); unit=num(u[0]&&u[0][0])||unit;
+    const [scan,colA,u,bk]=await Promise.all([get("Sharp_Scan!A2:X250"),get("Wagers!A1:A1000"),get("Dashboard!F26:F29"),get("Dashboard!A1:B20")]);
+    scanRaw=scan; picks=parsePicks(scan); lastRow=lastFilledRow(colA); unit=num(u[0]&&u[0][0])||unit; maxBet=num(u[3]&&u[3][0])||maxBet;
     { const br=(bk||[]).find(r=>r&&String(r[0]||"").trim().toLowerCase()==="total bankroll"); const bv=br?num(br[1]):null; bankroll=bv>0?bv:null; }
     wFirst=2; // History's time frames reach back to the first Wagers row
     wagers=parseWagers(await get(`Wagers!A${wFirst}:AA${lastRow}`),wFirst);
@@ -659,7 +663,7 @@ function renderRules(){
   Object.keys(RULES).forEach(k=>{const o=el("option",null,RULES[k].name+(/^[A-D]$/.test(k)?" ("+RULES[k].note+")":"")); o.value=k; s.append(o);});
   s.value=rule; s.onchange=()=>{rule=s.value; store.set("rule",rule); openForm=null; renderAll(); const n=$("#p-rule"); if(n) n.focus();};
   lab.append(s); b.append(lab);
-  b.append(el("div","rulenote",RULES[rule].note.charAt(0).toUpperCase()+RULES[rule].note.slice(1)+". Only games that haven't started."+(bankroll?" Bet = half Kelly on your $"+Math.round(bankroll).toLocaleString("en-US")+" bankroll, max $"+unit+".":"")));
+  b.append(el("div","rulenote",RULES[rule].note.charAt(0).toUpperCase()+RULES[rule].note.slice(1)+". Only games that haven't started."+(bankroll?" Bet = half Kelly on your $"+Math.round(bankroll).toLocaleString("en-US")+" bankroll, max $"+maxBet+".":"")));
 }
 function renderPicks(){
   const box=$("#picks"); box.textContent="";
@@ -675,7 +679,7 @@ function pickCard(p){
   c.append(top, el("div","sel",p.sel), el("div","mu",p.matchup));
   const pr=el("div","price"); const a=el("span"); a.append(el("b",null,amer(p.price))," "+p.book); pr.append(a);
   pr.append(el("span",null,"Edge +"+(p.edge!=null?p.edge.toFixed(1):"?")+"%"));
-  const sg=suggestedStake(p.price,p.edge,bankroll,unit); if(sg!=null){ const sv=el("span"); sv.append("Bet ",el("b",null,"$"+sg)); pr.append(sv); }
+  const sg=suggestedStake(p.price,p.edge,bankroll,maxBet); if(sg!=null){ const sv=el("span"); sv.append("Bet ",el("b",null,"$"+sg)); pr.append(sv); }
   const w=walkAway(p.fair); if(w!=null) pr.append(el("span",null,"Bet down to "+amer(w)));
   if(p.book2&&p.price2!=null) pr.append(el("span",null,"2nd: "+p.book2+" "+amer(p.price2)));
   c.append(pr);
@@ -805,11 +809,11 @@ function logForm(p){
   const bookSel=el("select"); bookSel.name="which";
   [["1",p.book+" "+amer(p.price)]].concat(has2?[["2",p.book2+" "+amer(p.price2)]]:[]).forEach(([v,t])=>{const o=el("option",null,t);o.value=v;bookSel.append(o);});
   const lb=el("label","full","Book"); lb.append(bookSel);
-  const odds=inp("Odds you got",String(p.price),"decimal",true), stake=inp("Stake ($)",String(suggestedStake(p.price,p.edge,bankroll,unit)??unit),"decimal");
+  const odds=inp("Odds you got",String(p.price),"decimal",true), stake=inp("Stake ($)",String(suggestedStake(p.price,p.edge,bankroll,maxBet)??unit),"decimal");
   const line=inp("Line",String(ownLine(p)??0),"decimal",true); if(p.market==="Moneyline") line.classList.add("hidden");
   const bonus=inp("Bonus bet part ($)","","decimal"); bonus.querySelector("input").placeholder="0";
   const bnote=el("p","mu full","Leave bonus blank for an all-cash bet. If you lose, only the cash part counts as lost."); bnote.style.margin="0";
-  bookSel.onchange=()=>{ const two=bookSel.value==="2"; odds.querySelector("input").value=String(two?p.price2:p.price); const sg=two?suggestedStake(p.price2,p.edge2,bankroll,unit):suggestedStake(p.price,p.edge,bankroll,unit); if(sg!=null) stake.querySelector("input").value=String(sg); };
+  bookSel.onchange=()=>{ const two=bookSel.value==="2"; odds.querySelector("input").value=String(two?p.price2:p.price); const sg=two?suggestedStake(p.price2,p.edge2,bankroll,maxBet):suggestedStake(p.price,p.edge,bankroll,maxBet); if(sg!=null) stake.querySelector("input").value=String(sg); };
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Log to Wagers"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{openForm=null;renderPicks();};
   row.append(save,cancel);
@@ -1102,8 +1106,8 @@ $("#addform").onsubmit=async ev=>{
 function fitTiles(box){ const rows=box.classList.contains("big")?[box]:[...box.querySelectorAll(".big")];
   rows.forEach(row=>{ const bs=[...row.querySelectorAll("b")], long=bs.some(b=>b.textContent.length>7); bs.forEach(b=>b.classList.toggle("long",long)); }); }
 function usd(n){ return (n<0?"-$":"$")+Math.abs(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
-// Cash per book: books Kyle hides (theScore from Mon Dec 21, Arizona date)
-const HIDE_BOOKS=[{key:"hardrock"},{key:"thescore",from:"2026-12-21"}];
+// Cash per book: books Kyle hides (theScore from Mon Dec 21, Arizona date). Hard Rock shows again from Dec 21 (back in the scan, no college basketball).
+const HIDE_BOOKS=[{key:"thescore",from:"2026-12-21"}];
 function azDay(ms){ return new Date(ms+AZ_OFFSET_H*3600e3).toISOString().slice(0,10); }
 function hiddenBook(name, nowMs){ const k=bookKey(name), d=azDay(nowMs); return HIDE_BOOKS.some(h=>h.key===k&&(!h.from||d>=h.from)); }
 // the Dashboard shows whole dollars, so cash comes from the Bankroll balances (cents) and Move = target - cash - open bets, as the sheet works it
@@ -1146,7 +1150,7 @@ function planView(box, m){
   const cols=[["Book","book"],["Amount","amt"],["Note","note"]];
   if(p.outs.length){ box.append(el("p","sub","1. Take out")); box.append(tableOf(p.outs.map(x=>({book:x.book, amt:usd0(x.amt), note:x.later?"about $"+x.later+" more after open bets settle":(num(x.days)==null?"no picks here now":"")})),cols)); }
   if(p.ins.length){ box.append(el("p","sub",(p.outs.length?"2. ":"")+"Put in (the book that runs out first is on top)")); box.append(tableOf(p.ins.map(x=>({book:x.book, amt:usd0(x.amt), note:x.days!=null?"cash covers "+x.days+(x.days===1?" day":" days")+" of bets"+(x.days<3?", low":""):""})),cols)); }
-  box.append(el("p","sub","Your phone alerts also say LOW CASH when a book can't cover the suggested bet."));
+  box.append(el("p","sub","Each book keeps at least one max bet ($"+maxBet+"). Hard Rock is back from Dec 21 (no college basketball); its share is estimated from its Nov 11 to Dec 1 picks until it has 30 days of new ones. Your phone alerts also say LOW CASH when a book can't cover the suggested bet."));
 }
 function sign(v){ const t=String(v||"").replace(/[$,%u\s]/g,""); const n=parseFloat(t); return isNaN(n)||n===0?"":(n>0?"pos":"neg"); }
 function tableOf(rows,cols,mineTest){
@@ -1182,7 +1186,7 @@ function renderStatsView(){
   if(dash.moves.length) planView(box, m);
   { const tb=el("div"); tb.id="timing"; box.append(tb); renderTiming(); }
   if(dash.moves.length){ const d=el("details"), now=Date.now(), rows=cashRows(dash,now); d.append(el("summary",null,"Cash per book"));
-    d.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. Hidden here: Hard Rock"+(hiddenBook("theScore Bet",now)?" and theScore":"")+". Total counts the books shown."));
+    d.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out."+(hiddenBook("theScore Bet",now)?" Hidden here: theScore.":"")+" Hard Rock's picks are estimated from its Nov 11 to Dec 1 scan picks (no college basketball) until it has 30 days of new ones. Total counts the books shown."));
     d.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]],r=>r.total)); box.append(d); }
 }
 // ---- Boost tab: what a profit or odds boost is worth against Pinnacle's no-vig price ----
