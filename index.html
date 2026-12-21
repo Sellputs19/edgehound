@@ -553,6 +553,19 @@ function liveErrText(v){ v=String(v||""); const k=v.replace(/^ERR:/,"").split(" 
 // suggested stake: half Kelly on the pick's edge vs Pinnacle, capped at the Dashboard's Max bet (F29, $150 from Dec 20), in $5 steps, never under $5 (same rule as the Telegram alert, scan.py suggested_stake)
 function suggestedStake(price, edgePct, bank, cap){ if(price==null||!(edgePct>0)||!(bank>0)||!(cap>=5)) return null; const b=toDec(price)-1; if(!(b>0)) return null;
   const s=5*Math.round(Math.min(bank*0.5*edgePct/100/b, cap)/5); return Math.max(5, Math.min(s, 5*Math.floor(cap/5))); }
+// a price you type, checked against the pick's Pinnacle no-vig chance: same 1.5% alert bar and 1% walk-away as Check price, same bet size rule as above
+function priceRecheck(price, fair, bank, cap){
+  if(!(fair>0&&fair<1)||price==null||!isFinite(price)||Math.abs(price)<100) return null;
+  const edge=Math.round((fair*toDec(price)-1)*10000)/100, verdict=edge>=1.5?"good":edge>=1?"thin":"gone";
+  return {price, fair, edge, verdict, stake:verdict==="gone"?null:suggestedStake(price,edge,bank,cap), walk:walkAway(fair), fairUS:decToAmer(1/fair)};
+}
+// cents between two prices (-110 and +110 are 20 cents apart); a typed price far from every price seen for this side may be the wrong side
+function centsOf(a){ return a>0?a-100:a+100; }
+function sideOff(price, seen){
+  seen=(seen||[]).filter(x=>x!=null&&isFinite(x)&&Math.abs(x)>=100); if(!seen.length||price==null||!isFinite(price)) return null;
+  let best=null; seen.forEach(s=>{ const d=Math.abs(centsOf(price)-centsOf(s)); if(best==null||d<best.d) best={d,s}; });
+  return best.d>=Math.max(25,Math.round(Math.abs(centsOf(best.s))*0.1))?best.s:null;
+}
 
 
 // ---- Boost checker: a boost's value against Pinnacle's no-vig price (same Shin de-vig as scan.py) ----
@@ -759,7 +772,7 @@ function bonusBalances(credits, wagers, today){
   }).sort((a,b)=>b.left-a.left||a.book.localeCompare(b.book));
 }
 function serialText(s){ const d=new Date((s-25569)*86400e3); return (d.getUTCMonth()+1)+"/"+d.getUTCDate(); }
-if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
+if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
 
 </script>
 <script>
@@ -769,7 +782,7 @@ const store={get(k,d){try{const v=localStorage.getItem("btp."+k);return v==null?
 let dash=null, edge=null, statsErr="", sched=null, schedErr="", schedKey="";
 let txOK=null, queue=store.get("queue",[]), qBusy=false, fresh=null, loadErr="", loading=false, stakeOpen={};
 let bonusCr=null, bonusErr="", bnForm=false, bnBusy=false, bnMsg=null, bnDel=null;
-let skips={}, skipForm=null, mcp=null, unit=75, maxBet=150, bankroll=null, picks=[], scanRaw=[], wagers=[], wFirst=2, lastRow=1, rule=store.get("rule","tg"), openForm=null, busy=false;
+let skips={}, skipForm=null, mcp=null, unit=75, maxBet=150, bankroll=null, picks=[], scanRaw=[], wagers=[], wFirst=2, lastRow=1, rule=store.get("rule","tg"), openForm=null, logPrefill=null, busy=false;
 const seenBefore=store.get("seen",0);
 
 function status(text, good){ const s=$("#status"); s.textContent=""; if(text){ const m=el("div","msg"+(good?" good":""),text); s.append(m);} }
@@ -977,7 +990,7 @@ function pickCard(p){
       ? "Line moved to "+amer(sk.price)+" at "+sk.book+" ("+(sk.scanPrice!=null?"scan "+amer(sk.scanPrice)+", ":"")+(sk.mins!=null?sk.mins+" min after the scan":"")+"). Marked "+sk.marked+"."
       : "Skipped. Marked "+sk.marked+".")); }
   const row=el("div","row"), go=el("button","btn",p.placed||p.placed2||qb.length?"Log another":"I placed it");
-  go.onclick=()=>{openForm=openForm===key?null:key; skipForm=null; renderPicks();}; row.append(go);
+  go.onclick=()=>{openForm=openForm===key?null:key; skipForm=null; logPrefill=null; renderPicks();}; row.append(go);
   const msg=el("div");
   if(sk){ const u=el("button","btn alt","Undo "+(sk.status==="Line moved"?"line moved":"skip")); u.onclick=()=>undoSkip(p,sk,msg,row); row.append(u); }
   else if(!(p.placed||p.placed2||qs.length)){
@@ -1056,8 +1069,29 @@ function liveFill(form,p,key,labelRe){
   const lab=[...form.querySelectorAll("label")].find(l=>labelRe.test(l.textContent)), input=lab&&lab.querySelector("input"), sel=form.querySelector("select");
   if(!input) return;
   const set=()=>{ const title=sel&&(sel.value==="2"?p.book2:sel.value==="1"?p.book:sel.value)||p.book, b=r.books.find(x=>x.book===title);
-    if(b&&b.now!=null) input.value=String(b.now); };
-  set(); if(sel) sel.addEventListener("change",set);
+    if(b&&b.now!=null){ input.value=String(b.now); input.dispatchEvent(new Event("input",{bubbles:true})); } };
+  if(!form.dataset.keep) set(); if(sel) sel.addEventListener("change",set);
+}
+// ---- Recheck: the edge, bet size and walk-away at the price you type, against Pinnacle's no-vig price (your latest Check price, else the scan's) ----
+function pickFair(p,key){ const r=liveRes[key]; if(r&&!r.err&&r.fair!=null) return {fair:r.fair,src:"live",at:r.at}; return p.fair>0&&p.fair<1?{fair:p.fair,src:"scan"}:null; }
+function seenPrices(p,key){ const r=liveRes[key], out=[p.price,p.price2]; if(r&&!r.err&&r.books) r.books.forEach(b=>{ if(b.now!=null) out.push(b.now); }); return out; }
+function showRecheck(box,p,key,typed,book){
+  box.replaceChildren(); const v=num(typed);
+  if(v==null||Math.abs(v)<100){ box.classList.add("hidden"); return null; } box.classList.remove("hidden");
+  const f=pickFair(p,key);
+  if(!f){ box.append(el("div","mu","The scan has no Pinnacle fair price for this pick, so the edge at "+amer(v)+" can't be worked out.")); return null; }
+  const rc=priceRecheck(v,f.fair,bankroll,maxBet), at=" at "+amer(v)+(book?" "+book:""), e=(rc.edge>0?"+":"")+rc.edge.toFixed(1)+"%";
+  box.append(el("div","lvv "+rc.verdict, rc.verdict==="good"?"Still a bet"+at+": "+e+" edge."
+    : rc.verdict==="thin"?"Thin"+at+": "+e+" edge, under 1.5% but above your 1% walk-away."
+    : "Not a bet anymore"+at+": "+e+" edge, below your 1% walk-away."));
+  const ln=el("div");
+  if(rc.stake!=null) ln.append("Bet ",el("b",null,"$"+rc.stake)); else ln.append(rc.verdict==="gone"?"Don't bet it at this price":"No bet size (the Dashboard bankroll didn't load)");
+  if(rc.walk!=null) ln.append(" · bet down to ",el("b",null,amer(rc.walk)));
+  box.append(ln);
+  box.append(el("div","mu","Against Pinnacle's no-vig "+amer(rc.fairUS)+(f.src==="live"?" from your price check at "+azText(f.at):" from the scan")+". Bet size is half Kelly on your bankroll, max $"+maxBet+"."));
+  const off=sideOff(v,seenPrices(p,key));
+  if(off!=null) box.append(el("div","lvv thin",amer(v)+" is far from the "+amer(off)+" seen for "+p.sel+". Check you picked the right side."));
+  return rc;
 }
 function movedForm(p){
   const f=el("form","log"), has2=p.book2&&p.price2!=null, bookSel=el("select");
@@ -1065,7 +1099,11 @@ function movedForm(p){
   const lb=el("label","full","Book"); lb.append(bookSel);
   const price=inp("Price you see now","","decimal",true), msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Save"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{skipForm=null;renderPicks();};
-  row.append(save,cancel); f.append(lb,price,row,msg);
+  const key=pickKey(p), pin=price.querySelector("input"), rbox=el("div","live full hidden"), lg=el("button","btn alt hidden"); lg.type="button";
+  const recalc=()=>{ const rc=showRecheck(rbox,p,key,pin.value,bookSel.value), ok=!!rc&&rc.verdict!=="gone"; lg.classList.toggle("hidden",!ok); if(ok) lg.textContent="Log it at "+amer(rc.price); };
+  pin.addEventListener("input",recalc); bookSel.addEventListener("change",recalc);
+  lg.onclick=()=>{ logPrefill={key, which:has2&&bookSel.value===p.book2&&p.book2!==p.book?"2":"1", price:num(pin.value)}; openForm=key; skipForm=null; renderPicks(); };
+  row.append(save,lg,cancel); f.append(lb,price,rbox,row,msg);
   f.onsubmit=ev=>{ ev.preventDefault(); const v=Number(price.querySelector("input").value);
     if(!isFinite(v)||Math.abs(v)<100){ msg.textContent="Enter the price like -150 or +120."; return; }
     markSkip(p,"Line moved",bookSel.value,v,msg,row); };
@@ -1104,11 +1142,18 @@ function logForm(p){
   const bhint=()=>{ const bl=bonusLeft(bookSel.value==="2"?p.book2:p.book); bnote.textContent=(bl?bl.book+" bonus left: "+m2(bl.left)+(bl.next?" ("+m2(bl.next.amt)+" expires "+serialText(bl.next.day)+")":"")+". ":"")+"Leave bonus blank for an all-cash bet. If you lose, only the cash part counts as lost."; };
   bhint();
   bookSel.addEventListener("change",bhint);
-  bookSel.onchange=()=>{ const two=bookSel.value==="2"; odds.querySelector("input").value=String(two?p.price2:p.price); const sg=two?suggestedStake(p.price2,p.edge2,bankroll,maxBet):suggestedStake(p.price,p.edge,bankroll,maxBet); if(sg!=null) stake.querySelector("input").value=String(sg); };
+  // the box under the odds redoes edge, bet size and walk-away as you type; the stake follows it until you type your own
+  const key=pickKey(p), oin=odds.querySelector("input"), sin=stake.querySelector("input"), rbox=el("div","live full hidden"); let stakeTouched=false;
+  sin.addEventListener("input",()=>{ stakeTouched=true; });
+  const recalc=()=>{ const rc=showRecheck(rbox,p,key,oin.value,bookSel.value==="2"?p.book2:p.book); if(rc&&rc.stake!=null&&!stakeTouched) sin.value=String(rc.stake); };
+  oin.addEventListener("input",recalc);
+  bookSel.onchange=()=>{ const two=bookSel.value==="2"; oin.value=String(two?p.price2:p.price); recalc(); };
+  const pre=logPrefill&&logPrefill.key===key?logPrefill:null;
+  if(pre){ if(pre.which==="2"&&has2) bookSel.value="2"; if(pre.price!=null) oin.value=String(pre.price); f.dataset.keep="1"; bhint(); }
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Log to Wagers"), cancel=el("button","btn alt","Cancel");
-  save.type="submit"; cancel.type="button"; cancel.onclick=()=>{openForm=null;renderPicks();};
+  save.type="submit"; cancel.type="button"; cancel.onclick=()=>{openForm=null;logPrefill=null;renderPicks();};
   row.append(save,cancel);
-  f.append(lb,odds,stake,line,bonus,bnote,row,msg);
+  f.append(lb,odds,stake,line,rbox,bonus,bnote,row,msg); recalc();
   let confirmDup=false;
   f.onsubmit=async ev=>{ev.preventDefault(); if(busy) return;
     const second=bookSel.value==="2";
@@ -1119,7 +1164,7 @@ function logForm(p){
     if(!confirmDup&&isDup(wagers,o)){ confirmDup=true; msg.textContent="This bet is already on Wagers as Pending. Tap Log to Wagers again to add it a second time."; return; }
     if(!confirmDup&&qFor(queue,"bet",pickKey(p)).length){ confirmDup=true; msg.textContent="A bet on this pick is already saved on this phone, waiting for signal. Tap Log to Wagers again to add a second one."; return; }
     busy=true; save.disabled=true; msg.textContent="Saving…";
-    try{ const res=await logBet(o,p,second); openForm=null; busy=false; status(savedText(res,"Logged: "+o.sel+" "+amer(o.odds)+" at "+o.book+", "+m2(o.stake)+(o.bonus>0?" ("+m2(o.bonus)+" bonus, "+m2(o.stake-o.bonus)+" cash)":"")+"."),true); if(res.queued) renderAll(); else await load(); }
+    try{ const res=await logBet(o,p,second); openForm=null; logPrefill=null; busy=false; status(savedText(res,"Logged: "+o.sel+" "+amer(o.odds)+" at "+o.book+", "+m2(o.stake)+(o.bonus>0?" ("+m2(o.bonus)+" bonus, "+m2(o.stake-o.bonus)+" cash)":"")+"."),true); if(res.queued) renderAll(); else await load(); }
     catch(e){ msg.textContent=errText(e)+partNote(); save.disabled=false; }
     busy=false;
   };
@@ -1127,7 +1172,7 @@ function logForm(p){
 }
 function addSign(i){ // phone number pads often have no minus key, so a button flips the sign
   const w=el("div","sgn"), b=el("button","btn alt","+/−"); b.type="button"; b.setAttribute("aria-label","Switch plus or minus");
-  b.onclick=()=>{ const v=String(i.value).trim(); i.value=v.startsWith("-")?v.slice(1):v.startsWith("+")?"-"+v.slice(1):"-"+v; i.focus(); };
+  b.onclick=()=>{ const v=String(i.value).trim(); i.value=v.startsWith("-")?v.slice(1):v.startsWith("+")?"-"+v.slice(1):"-"+v; i.dispatchEvent(new Event("input",{bubbles:true})); i.focus(); };
   i.replaceWith(w); w.append(i,b); }
 function inp(lbl,v,mode,signed){const l=el("label",null,lbl), i=el("input"); i.value=v; i.inputMode=mode; l.append(i); if(signed) addSign(i); return l;}
 const val=l=>l.querySelector("input").value.trim();
