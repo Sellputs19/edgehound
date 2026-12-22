@@ -617,6 +617,51 @@ function fairAtLine(p, t, live, rows){
     got.push({fair:r.fair, src:"lines", at:parseLogged(r.updated)||0}); });
   got.sort((x,y)=>(y.at||0)-(x.at||0)); return got[0]||null;
 }
+// ---- estimate for a line Pinnacle isn't quoting: move its no-vig chance from its nearest line, assuming results spread out normally ----
+// typical spread of final results around the market (points): margin for spreads, total points for totals. Hockey and soccer get no estimate.
+const EST_SD={nba:{Spread:12,Total:18},ncaab:{Spread:11,Total:17},euroleague:{Spread:11,Total:16},nfl:{Spread:13.5,Total:13.5},ncaaf:{Spread:16,Total:16}};
+const EST_FOOT=["nfl","ncaaf"];
+function nCdf(z){ const t=1/(1+0.2316419*Math.abs(z)), d=0.3989422804014327*Math.exp(-z*z/2);
+  const q=d*t*(0.319381530+t*(-0.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429)))); return z>=0?1-q:q; }
+function nInv(p){ let lo=-8, hi=8; for(let i=0;i<80;i++){ const m=(lo+hi)/2; if(nCdf(m)<p) lo=m; else hi=m; } return (lo+hi)/2; }
+// how far an estimate may reach: basketball 3 points on a spread, 4 on a total; football 1 point on a spread (never across 3 or 7), 1.5 on a total
+function estLimit(sport, market, from, to){
+  const s=String(sport||"").toLowerCase(), sd=(EST_SD[s]||{})[market]; if(!sd) return {why:"sport"};
+  const gap=Math.abs(to-from), foot=EST_FOOT.includes(s), max=foot?(market==="Spread"?1:1.5):(market==="Spread"?3:4);
+  if(gap>max+1e-9) return {why:"far", max};
+  if(foot&&market==="Spread"){ const a=Math.min(Math.abs(from),Math.abs(to)), b=Math.max(Math.abs(from),Math.abs(to));
+    if(Math.sign(from)!==Math.sign(to)&&from!==0&&to!==0) return {why:"key"};
+    if([3,7].some(k=>k>=a-1e-9&&k<=b+1e-9)) return {why:"key"}; }
+  return {sd};
+}
+// p0 = no-vig chance at your side's line `from`; the chance at `to` (your side's number; for totals the total). Whole-number lines leave pushes out, like a two-way price.
+function lineEst(sport, market, side, from, to, p0){
+  if(!(p0>0&&p0<1)) return null; const lim=estLimit(sport,market,from,to); if(!lim.sd) return null;
+  const sgn=market==="Spread"||side==="under"?1:-1, z0=nInv(p0), z=x=>z0+sgn*(x-from)/lim.sd;
+  let fair; if(Math.abs(to-Math.round(to))<1e-9){ const w=nCdf(z(to-0.5*sgn)), l=1-nCdf(z(to+0.5*sgn)); fair=w/(w+l); } else fair=nCdf(z(to));
+  return {fair, sd:lim.sd, perPt:Math.abs(nCdf(z0+0.5/lim.sd)-nCdf(z0-0.5/lim.sd))};
+}
+// every Pinnacle no-vig chance the app knows for this side, at any line: the pick's own (Check price, else scan), Pinnacle's main line in a Check price answer, Pinnacle_Lines
+function pinFairs(p, pick, live, rows){
+  const out=[]; if(pick) out.push({line:ownLine(p), fair:pick.fair, src:pick.src, at:pick.at||p.loggedMs||0});
+  if(live&&!live.err&&live.pinBk&&(p.market==="Spread"||p.market==="Total")){
+    liveLines(live.pinBk,p.market,null,live.side).forEach(L=>{ const f=liveFair(live.pinBk,p.market,L,live.side,live.h,live.a);
+      if(f!=null) out.push({line:p.market==="Spread"&&live.side!=="home"?-L:L, fair:f, src:"live", at:live.at}); }); }
+  const name=cleanSel(p.sel,p.market).toLowerCase();
+  (rows||[]).forEach(r=>{ if(r.matchup!==p.matchup||r.market!==p.market) return;
+    const m=String(r.sel).trim().match(/^(.*?)\s+([+-]?\d+(?:\.\d+)?)$/); if(!m||m[1].trim().toLowerCase()!==name) return;
+    out.push({line:Number(m[2]), fair:r.fair, src:"lines", at:parseLogged(r.updated)||0}); });
+  return out;
+}
+// estimate at your line t from the nearest line Pinnacle quotes (newest on a tie); {why} when it won't estimate
+function estAtLine(p, t, pick, live, rows){
+  const c=pinFairs(p,pick,live,rows).filter(x=>x.line!=null&&isFinite(x.line)&&x.fair>0&&x.fair<1);
+  if(!c.length) return {why:"none"};
+  c.sort((x,y)=>Math.abs(x.line-t)-Math.abs(y.line-t)||(y.at||0)-(x.at||0)); const b=c[0];
+  const side=p.market==="Total"?cleanSel(p.sel,"Total").toLowerCase():"", lim=estLimit(p.sport,p.market,b.line,t);
+  if(!lim.sd) return {why:lim.why, max:lim.max, base:b};
+  const e=lineEst(p.sport,p.market,side,b.line,t,b.fair); return e?{...e, base:b, src:"est"}:{why:"none"};
+}
 // the line Pinnacle quotes now for your side, if known (live answer first, then Pinnacle_Lines)
 function pinLineNow(p, live, rows){
   if(live&&!live.err){ if(live.fair!=null) return lineAt(p,ownLine(p)); if(live.pinLine) return live.pinLine; }
@@ -836,7 +881,7 @@ function bonusBalances(credits, wagers, today){
   }).sort((a,b)=>b.left-a.left||a.book.localeCompare(b.book));
 }
 function serialText(s){ const d=new Date((s-25569)*86400e3); return (d.getUTCMonth()+1)+"/"+d.getUTCDate(); }
-if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,lineAt,sameLine,fairAtLine,pinLineNow,liveCheck,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
+if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,lineAt,sameLine,fairAtLine,pinLineNow,liveCheck,lineEst,estAtLine,estLimit,nCdf,nInv,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
 
 </script>
 <script>
@@ -1167,21 +1212,31 @@ function showRecheck(box,p,key,typed,book,typedLine){
   let f=pickFair(p,key);
   if(moved){
     f=fairAtLine(p,t,liveRes[key],boostPinRows);
-    if(!f){ const now=pinLineNow(p,liveRes[key],boostPinRows);
-      box.append(el("div","lvv thin","Can't judge"+at+": Pinnacle isn't quoting "+lineAt(p,t)+(now?" (its line is "+now+")":"")+", so there's no fair price to compare it to."));
-      box.append(el("div","mu","The "+(p.edge!=null?"+"+p.edge.toFixed(1)+"% ":"")+"edge on the card is for "+lineAt(p,ownLine(p))+" only. "+(liveArgs(p)?"Check price looks at Pinnacle again; if it has moved to "+lineAt(p,t)+", this box will judge it.":"")));
-      return null; }
+    if(!f){ const es=estAtLine(p,t,pickFair(p,key),liveRes[key],boostPinRows);
+      if(es.fair!=null) f={fair:es.fair, src:"est", est:es};
+      else { const now=pinLineNow(p,liveRes[key],boostPinRows);
+        box.append(el("div","lvv thin","Can't judge"+at+": Pinnacle isn't quoting "+lineAt(p,t)+(now?" (its line is "+now+")":"")+", so there's no fair price to compare it to."));
+        const why=es.why==="sport"?"There's no estimate for "+(tag(p.sport)||p.sport)+" lines, since a goal or a run changes too much. "
+          : es.why==="far"?"That's more than "+es.max+" point"+(es.max===1?"":"s")+" from Pinnacle's line, too far to estimate. "
+          : es.why==="key"?"There's no estimate across 3 or 7 in football, where results bunch up. ":"";
+        box.append(el("div","mu",why+"The "+(p.edge!=null?"+"+p.edge.toFixed(1)+"% ":"")+"edge on the card is for "+lineAt(p,ownLine(p))+" only. "+(liveArgs(p)?"Check price looks at Pinnacle again; if it has moved to "+lineAt(p,t)+", this box will judge it.":"")));
+        return null; } }
   }
   if(!f){ box.append(el("div","mu","The scan has no Pinnacle fair price for this pick, so the edge at "+amer(v)+" can't be worked out.")); return null; }
   const rc=priceRecheck(v,f.fair,bankroll,maxBet), e=(rc.edge>0?"+":"")+rc.edge.toFixed(1)+"%"; rc.line=moved?t:null;
-  box.append(el("div","lvv "+rc.verdict, rc.verdict==="good"?"Still a bet"+at+": "+e+" edge."
-    : rc.verdict==="thin"?"Thin"+at+": "+e+" edge, under 1.5% but above your 1% walk-away."
-    : "Not a bet anymore"+at+": "+e+" edge, below your 1% walk-away."));
+  const es=f.src==="est", ab=es?"about ":"";
+  box.append(el("div","lvv "+rc.verdict, (es?"Estimate: ":"")+(rc.verdict==="good"?(es?"still a bet":"Still a bet")+at+": "+ab+e+" edge."
+    : rc.verdict==="thin"?(es?"thin":"Thin")+at+": "+ab+e+" edge, under 1.5% but above your 1% walk-away."
+    : (es?"not a bet":"Not a bet anymore")+at+": "+ab+e+" edge, below your 1% walk-away.")));
   const ln=el("div");
   if(rc.stake!=null) ln.append("Bet ",el("b",null,"$"+rc.stake)); else ln.append(rc.verdict==="gone"?"Don't bet it at this price":"No bet size (the Dashboard bankroll didn't load)");
   if(rc.walk!=null) ln.append(" · bet down to ",el("b",null,amer(rc.walk)));
   box.append(ln);
-  box.append(el("div","mu","Against Pinnacle's no-vig "+amer(rc.fairUS)+(moved?" at "+lineAt(p,t):"")+(f.src==="live"?" from your price check at "+azText(f.at):f.src==="lines"?" from the "+(f.at?azText(f.at)+" ":"")+"scan's Pinnacle lines":" from the scan")+". Bet size is half Kelly on your bankroll, max $"+maxBet+"."));
+  if(es){ const b=f.est.base;
+    box.append(el("div","mu","Estimated, not Pinnacle's own price: Pinnacle isn't quoting "+lineAt(p,t)+", so this starts from its no-vig "+amer(decToAmer(1/b.fair))+" at "+lineAt(p,b.line)+
+      (b.src==="live"?" from your price check at "+azText(b.at):b.src==="lines"?" from the "+(b.at?azText(b.at)+" ":"")+"scan's Pinnacle lines":" from the scan")+
+      " and moves about "+(f.est.perPt*100).toFixed(1)+"% win chance per point, the usual spread of "+(tag(p.sport)||p.sport)+" results. Fair "+amer(rc.fairUS)+". Bet size is half Kelly on your bankroll, max $"+maxBet+"."));
+  } else box.append(el("div","mu","Against Pinnacle's no-vig "+amer(rc.fairUS)+(moved?" at "+lineAt(p,t):"")+(f.src==="live"?" from your price check at "+azText(f.at):f.src==="lines"?" from the "+(f.at?azText(f.at)+" ":"")+"scan's Pinnacle lines":" from the scan")+". Bet size is half Kelly on your bankroll, max $"+maxBet+"."));
   const off=sideOff(v,seenPrices(p,key));
   if(off!=null) box.append(el("div","lvv thin",amer(v)+" is far from the "+amer(off)+" seen for "+p.sel+". Check you picked the right side."));
   return rc;
