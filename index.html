@@ -92,6 +92,8 @@ details[open]>summary::after{transform:rotate(45deg)}
 .top{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;color:var(--mute)}
 .tag{font-weight:650;color:var(--gdeep)}
 .new{background:var(--pink);color:var(--pinkink);border-radius:999px;padding:1px 8px;font-size:11.5px;font-weight:650;margin-left:8px}
+.price .cc{border-radius:999px;padding:2px 9px;font-size:12.5px;font-weight:650;background:color-mix(in srgb,var(--green) 14%,var(--card));color:var(--gdeep)}
+.price .cc.dis{background:var(--pink);color:var(--pinkink)}.price .cc.none{background:var(--soft);color:var(--mute);font-weight:550}
 .sel{font-size:19px;font-weight:700;line-height:1.25;letter-spacing:-.015em;margin:6px 0 2px}
 .price{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:12px 0 2px;padding-top:12px;border-top:1px solid var(--line);font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}
 .price b{font-size:22px;font-weight:700;color:var(--ink);letter-spacing:-.01em}
@@ -178,6 +180,8 @@ tr.mine td{background:var(--tint);font-weight:600}
 .chsvg .bp{fill:var(--gdeep)}.chsvg .bn{fill:var(--neg)}.chsvg .bar.on{stroke:var(--ink);stroke-width:1.5}
 .chsvg .cross{stroke:var(--ink);stroke-opacity:.35;stroke-width:1}
 .chsvg .dot{stroke:var(--card);stroke-width:2;fill:var(--gdeep)}.chsvg .dot.ex{fill:var(--mute)}
+.chsvg .ln.dis{stroke:var(--neg)}.chsvg .dot.dis{fill:var(--neg)}.chleg i.dis{border-top-color:var(--neg)}
+.chverd{font-size:13.5px;line-height:1.45;margin:6px 0 2px}
 .chtip{position:absolute;top:0;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12.5px;line-height:1.4;padding:6px 10px;border-radius:9px;white-space:nowrap;transform:translateX(-50%);font-variant-numeric:tabular-nums;z-index:2;box-shadow:0 2px 8px rgba(0,0,0,.25)}
 .chtip b{font-weight:650}
 .chseg{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}.chseg .chip{min-height:36px;padding:0 12px}
@@ -353,6 +357,29 @@ function parsePicks(values){ // Sharp_Scan rows, header excluded
       placed2:String(g("placed2")).toUpperCase()==="TRUE"});
   });
   return out;
+}
+// ---- Circa tag: what Circa (Betfair for soccer and Euroleague) said when the scan logged the pick, from the Circa_Check tab ----
+// same rule as the Telegram alert (scan.py circa_note): edge vs Circa above 0 = agrees, 0 or less = "(DISAGREES)", no Circa price = no note
+const CC_BETFAIR=TG_SOCCER.concat(["euroleague"]);
+function ccLine(l){ const t=String(l==null?"":l).trim(); if(t==="") return ""; const n=Number(t); return isFinite(n)?String(n):t; }
+function ccKey(ev, market, line, side){ return [String(ev||"").trim(), String(market||"").trim(), ccLine(line), String(side||"").trim()].join("|"); }
+function parseCirca(values){ // Circa_Check!A2:J rows: Key, Logged, Sport, Matchup, Selection, Book, Price, Pinnacle fair, Circa fair, Edge vs Circa (%)
+  const out={};
+  (values||[]).forEach(r=>{
+    const k=String(r&&r[0]||"").split("|"); if(k.length!==4) return;
+    const sport=String(r[2]||"").toLowerCase(), fair=num(r[8]), price=num(r[6]);
+    let ev=fair>0?num(r[9]):null; if(fair>0&&ev==null&&price) ev=(fair*toDec(price)-1)*100;
+    out[ccKey(k[0],k[1],k[2],k[3])]={loggedMs:parseLogged(r[1]), sport, label:CC_BETFAIR.includes(sport)?"Betfair":"Circa", ev, st:ev==null?"none":ev>0?"agree":"dis"};
+  });
+  return out;
+}
+function circaFor(p){ return circa?circa[ccKey(p.event,p.market,p.line,p.side)]||null:null; }
+function circaTag(p){
+  if(!circa) return null;   // Circa_Check not read yet: say nothing rather than "no price"
+  const c=circaFor(p), lb=c?c.label:(CC_BETFAIR.includes(String(p.sport).toLowerCase())?"Betfair":"Circa");
+  if(!c||c.st==="none") return el("span","cc none","No "+lb+" price");
+  const v=(c.ev>0?"+":"")+c.ev.toFixed(1)+"%";
+  return el("span","cc"+(c.st==="dis"?" dis":""),lb+(c.st==="dis"?" disagrees ":" agrees ")+v);
 }
 function upcoming(picks, rule, nowMs){
   const t=(RULES[rule]||RULES.C).test;
@@ -811,7 +838,7 @@ const $=s=>document.querySelector(s), el=(t,c,txt)=>{const e=document.createElem
 const store={get(k,d){try{const v=localStorage.getItem("btp."+k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem("btp."+k,JSON.stringify(v));}catch(e){}}};
 let dash=null, edge=null, statsErr="", sched=null, schedErr="", schedKey="";
 let txOK=null, queue=store.get("queue",[]), qBusy=false, fresh=null, loadErr="", loading=false, stakeOpen={};
-let bonusCr=null, bonusErr="", bnForm=false, bnBusy=false, bnMsg=null, bnDel=null;
+let circa=null, bonusCr=null, bonusErr="", bnForm=false, bnBusy=false, bnMsg=null, bnDel=null;
 let skips={}, skipForm=null, mcp=null, unit=75, maxBet=150, bankroll=null, picks=[], scanRaw=[], wagers=[], wFirst=2, lastRow=1, rule=store.get("rule","tg"), openForm=null, logPrefill=null, busy=false;
 const seenBefore=store.get("seen",0);
 
@@ -917,6 +944,7 @@ function applyData(d, fromPhone){
   if(d.sched){ sched=parseSchedule(d.sched); schedErr=""; } else schedErr=er.sched||schedErr;
   if(d.cf){ cf=parseCashflow(d.cf,2); cfErr=""; } else cfErr=er.cf||cfErr;
   if(d.bonus){ bonusCr=parseBonusCredits(d.bonus,2); bonusErr=""; } else { bonusErr=er.bonus||bonusErr; }
+  if(d.circa) circa=parseCirca(d.circa);
   fresh={at:d.at||Date.now(), phone:!!fromPhone};
 }
 async function load(){
@@ -924,11 +952,11 @@ async function load(){
   try{
     const opt=r=>get(r).then(v=>({v}),e=>({e}));
     // asked for together, so EdgeHound sends them to your script as one request
-    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX);
+    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Circa_Check!A2:J3000");
     const [scan,colA]=await Promise.all([get("Sharp_Scan!A2:X250"),get("Wagers!A1:A1000")]);
     const lr=lastFilledRow(colA), wv=await get(`Wagers!A2:AC${lr}`);
-    const [d,e,sk,sch,c,bn]=await Promise.all([dP,eP,skP,schP,cfP,bnP]);
-    const data={at:Date.now(), scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null,
+    const [d,e,sk,sch,c,bn,cc]=await Promise.all([dP,eP,skP,schP,cfP,bnP,ccP]);
+    const data={at:Date.now(), scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null, circa:cc.v||null,
       errs:{stats:d.e||e.e?errText(d.e||e.e):"", sched:sch.e?errText(sch.e):"", cf:c.e?errText(c.e):"", bonus:bn.e?errText(bn.e):""}};
     applyData(data,false); loadErr=""; loading=false;
     { const m=$("#status .msg"); if(m&&!m.classList.contains("good")) status(""); }
@@ -1004,6 +1032,7 @@ function pickCard(p){
   c.append(top, el("div","sel",p.sel), el("div","mu",p.matchup));
   const pr=el("div","price"); const a=el("span"); a.append(el("b",null,amer(p.price))," "+p.book); pr.append(a);
   pr.append(el("span",null,"Edge +"+(p.edge!=null?p.edge.toFixed(1):"?")+"%"));
+  { const ct=circaTag(p); if(ct) pr.append(ct); }
   const sw=stakeWhy(p.price,p.edge,bankroll,maxBet);
   if(sw){ const sv=el("button","why"); sv.type="button"; sv.setAttribute("aria-expanded",String(!!stakeOpen[key])); sv.setAttribute("aria-label","Bet $"+sw.stake+". Show how this stake is worked out");
     sv.append("Bet ",el("b",null,"$"+sw.stake)); sv.onclick=()=>{ stakeOpen[key]=!stakeOpen[key]; renderPicks(); }; pr.append(sv); }
@@ -1614,7 +1643,7 @@ function chLine(holder, o){
     let lo=Math.min(o.zeroFloor?0:Infinity,...all), hi=Math.max(o.zeroFloor?0:-Infinity,...all);
     if(!o.zeroFloor){ const pad=(hi-lo)*0.08||10; lo-=pad; hi+=pad; } if(hi===lo) hi=lo+1;
     const s=chSvg("svg",{class:"chsvg",width:W,height:H,viewBox:"0 0 "+W+" "+H,role:"img","aria-label":o.label});
-    const f=chFrame0(s,W,H,lo,hi,chMoney), x0=xs[0], x1=xs[xs.length-1], X=d=>f.L+(x1===x0?f.iw/2:(d-x0)/(x1-x0)*f.iw);
+    const f=chFrame0(s,W,H,lo,hi,o.yFmt||chMoney), x0=xs[0], x1=xs[xs.length-1], X=d=>f.L+(x1===x0?f.iw/2:(d-x0)/(x1-x0)*f.iw);
     const nl=Math.max(2,Math.min(5,Math.floor(f.iw/78)));
     for(let i=0;i<nl;i++){ const d=Math.round(x0+(x1-x0)*i/(nl-1)); s.append(chSvg("text",{x:X(d),y:H-6,"text-anchor":i===0?"start":i===nl-1?"end":"middle"},serialText(d))); if(x1===x0) break; }
     const path=vals=>vals.map((v,i)=>(i?"L":"M")+X(xs[i]).toFixed(1)+","+f.Y(v).toFixed(1)).join("");
@@ -1660,6 +1689,29 @@ function chCard(box, title, sub){ const c=el("div","chc"); c.append(el("h3",null
 function chLegend(c, items){ const lg=el("div","chleg"); items.forEach(([cls,name,val])=>{ const s=el("span"); if(cls!==null) s.append(el("i",cls||null)); s.append(name+" ",el("b",null,val)); lg.append(s); }); c.append(lg); }
 function chChips(list, cur, pick){ const r=el("div","chseg"); list.forEach(([k,t])=>{ const b=el("button","chip",t); b.type="button"; b.setAttribute("aria-pressed",String(cur===k)); b.onclick=()=>pick(k); r.append(b); }); return r; }
 
+// Circa check: running average CLV (vs Pinnacle's close, from Sharp_Scan) by what Circa said at pick time, from the first Circa_Check row on
+const CC_GROUPS=[["agree","Circa agrees",""],["dis","Circa disagrees","dis"],["none","No Circa price","ex"]];
+const CC_MIN=5;   // the lines start once each group has this many graded picks, so one or two early picks don't swing the scale
+function ccStats(xs){ const n=xs.length; if(!n) return {n:0,avg:null,se:null}; const m=xs.reduce((a,b)=>a+b,0)/n; const v=n>1?xs.reduce((a,b)=>a+(b-m)*(b-m),0)/(n-1):0; return {n,avg:m,se:n>1?Math.sqrt(v/n):null}; }
+function chCirca(ps, from){
+  if(!circa) return null;
+  const starts=Object.values(circa).map(c=>c.loggedMs).filter(Boolean); if(!starts.length) return null;
+  const t0=Math.min(...starts), d0=Math.max(from,Math.floor(azSerial(t0)));
+  const list=(ps||[]).filter(p=>p.clv!=null&&p.loggedMs&&p.loggedMs>=t0&&Math.floor(azSerial(p.loggedMs))>=d0)
+    .map(p=>{ const c=circaFor(p); return {d:Math.floor(azSerial(p.loggedMs)),g:c?c.st:"none",clv:p.clv}; }).sort((a,b)=>a.d-b.d);
+  const by={agree:[],dis:[],none:[]}, days=[...new Set(list.map(x=>x.d))], pts=[];
+  let i=0;
+  days.forEach(d=>{ while(i<list.length&&list[i].d<=d){ by[list[i].g].push(list[i].clv); i++; }
+    const row={d}; CC_GROUPS.forEach(([g])=>{ row[g]=ccStats(by[g]); }); pts.push(row); });
+  const shown=CC_GROUPS.filter(([g])=>by[g].length>0).map(x=>x[0]);
+  const ready=r=>shown.every(g=>r[g].n>=CC_MIN), first=pts.findIndex(ready);
+  return {pts:first<0?[]:pts.slice(first), all:pts, shown, total:list.length, start:d0};
+}
+function ccGapText(r){
+  const a=r.agree, b=r.dis; if(!a.n||!b.n||a.avg==null||b.avg==null) return null;
+  const gap=a.avg-b.avg, se=a.se!=null&&b.se!=null?Math.sqrt(a.se*a.se+b.se*b.se):null;
+  return {gap, m:se!=null?1.96*se:null};
+}
 function renderCharts(){
   const box=$("#chartsview"); if(!box) return; box.textContent=""; if(chRO) chRO.disconnect();
   box.append(el("h2",null,"Charts"));
@@ -1703,6 +1755,25 @@ function renderCharts(){
         vv.append(el("small",null,chMetric==="clv"?(r.nc?r.nc+(r.nc===1?" bet":" bets"):"no closes yet"):r.n+(r.n===1?" bet":" bets")+(r.roi!=null?" · "+chPct(r.roi)+" ROI":"")));
         row.append(el("div","k",r.k),tr,vv); list.append(row); });
       c.append(list); } }
+  // 5. is the Circa check useful?
+  { const c=chCard(box,"Is the Circa check useful?","Average CLV against Pinnacle's close for every scan pick, split by what Circa (Betfair for soccer and Euroleague) said when the pick was logged, the same tag your alerts and picks show. Each line is the running average up to that day. If Circa's opinion helps, green stays above red and the gap holds or grows as picks pile up.");
+    const cr=tmPicks?chCirca(tmPicks,from):null;
+    if(!circa) c.append(el("p","mu","Loading the Circa_Check tab…"));
+    else if(!tmPicks) c.append(el("p","mu",tmErr?"Your scan picks couldn't be read ("+tmErr+").":"Loading your scan picks…"));
+    else if(!cr||cr.pts.length<2) c.append(el("p","mu","Not enough graded picks"+sinceTxt+" yet: each group needs "+CC_MIN+" with a closing line."));
+    else { const last=cr.pts[cr.pts.length-1], fmt=s=>s.n?chPct(s.avg)+" on "+s.n:"none yet";
+      chLegend(c,CC_GROUPS.filter(([g])=>cr.shown.includes(g)).map(([g,name,cls])=>[cls,name,fmt(last[g])]));
+      const h=el("div"); c.append(h);
+      const series=CC_GROUPS.filter(([g])=>cr.shown.includes(g)).map(([g,,cls])=>({cls,vals:cr.pts.map(p=>chR2(p[g].avg))}));
+      chLine(h,{label:"Running average CLV by what Circa said",xs:cr.pts.map(p=>p.d),series,zeroFloor:true,yFmt:v=>(v>0?"+":"")+v+"%",
+        tip:i=>{ const p=cr.pts[i]; return [serialText(p.d)].concat(CC_GROUPS.filter(([g])=>cr.shown.includes(g)).map(([g,name])=>name+" "+fmt(p[g]))); }});
+      const g=ccGapText(last);
+      if(g){ const wk=cr.all.filter(p=>p.d<=last.d-7).pop(), gw=wk?ccGapText(wk):null, pts1=v=>Math.abs(v).toFixed(1)+(Math.abs(v).toFixed(1)==="1.0"?" point":" points");
+        let t=g.gap>0?"Picks Circa agreed with are ahead by "+pts1(g.gap)+" of CLV":"Picks Circa agreed with are not ahead: they trail by "+pts1(g.gap)+" of CLV";
+        t+=g.m!=null?" (give or take "+g.m.toFixed(1)+")":"";
+        t+=". "+(g.gap>0&&g.m!=null&&g.gap-g.m>0?"That gap is bigger than chance alone would explain.":g.gap>0?"That gap could still be chance, so it needs more picks.":"So far Circa agreeing hasn't pointed to better picks.");
+        if(gw){ const ch=g.gap-gw.gap; t+=" A week earlier it was "+(gw.gap>=0?"+":"-")+Math.abs(gw.gap).toFixed(1)+", so the gap is "+(Math.abs(ch)<0.3?"about the same.":ch>0?"growing.":"shrinking."); }
+        c.append(el("p","chverd",t)); } } }
 }
 function renderStatsView(){
   const box=$("#statsview"); box.textContent="";
@@ -2053,7 +2124,7 @@ function ensureTiming(force){
   Promise.all([get("Sharp_Scan!A2:X3000"),get("Edge_Life!A2:J3000")])
     .then(([s,l])=>{ tmPicks=parsePicks(s); tmLife=parseLife(l); tmAt=Date.now(); tmErr=""; })
     .catch(e=>{ tmErr=errText(e); })
-    .finally(()=>{ tmBusy=false; renderTiming(); });
+    .finally(()=>{ tmBusy=false; renderTiming(); renderCharts(); });
 }
 $("#t-stats").addEventListener("click",()=>ensureTiming());
 function tmFill(key, s, max){
