@@ -1225,17 +1225,19 @@ function showRecheck(box,p,key,typed,book,typedLine){
   if(!f){ box.append(el("div","mu","The scan has no Pinnacle fair price for this pick, so the edge at "+amer(v)+" can't be worked out.")); return null; }
   const rc=priceRecheck(v,f.fair,bankroll,maxBet), e=(rc.edge>0?"+":"")+rc.edge.toFixed(1)+"%"; rc.line=moved?t:null;
   const es=f.src==="est", ab=es?"about ":"";
+  // an estimated fair price can be off (Marist, Dec 22: the 7:10 scan price had moved by the time of the bet), so an estimate gets half the usual bet, $5 steps, $5 minimum
+  if(es&&rc.stake!=null){ rc.fullStake=rc.stake; rc.stake=Math.max(5,5*Math.floor(rc.stake/10)); }
   box.append(el("div","lvv "+rc.verdict, (es?"Estimate: ":"")+(rc.verdict==="good"?(es?"still a bet":"Still a bet")+at+": "+ab+e+" edge."
     : rc.verdict==="thin"?(es?"thin":"Thin")+at+": "+ab+e+" edge, under 1.5% but above your 1% walk-away."
     : (es?"not a bet":"Not a bet anymore")+at+": "+ab+e+" edge, below your 1% walk-away.")));
   const ln=el("div");
-  if(rc.stake!=null) ln.append("Bet ",el("b",null,"$"+rc.stake)); else ln.append(rc.verdict==="gone"?"Don't bet it at this price":"No bet size (the Dashboard bankroll didn't load)");
+  if(rc.stake!=null){ ln.append("Bet ",el("b",null,"$"+rc.stake)); if(es) ln.append(" (half size because it's an estimate)"); } else ln.append(rc.verdict==="gone"?"Don't bet it at this price":"No bet size (the Dashboard bankroll didn't load)");
   if(rc.walk!=null) ln.append(" · bet down to ",el("b",null,amer(rc.walk)));
   box.append(ln);
   if(es){ const b=f.est.base;
     box.append(el("div","mu","Estimated, not Pinnacle's own price: Pinnacle isn't quoting "+lineAt(p,t)+", so this starts from its no-vig "+amer(decToAmer(1/b.fair))+" at "+lineAt(p,b.line)+
       (b.src==="live"?" from your price check at "+azText(b.at):b.src==="lines"?" from the "+(b.at?azText(b.at)+" ":"")+"scan's Pinnacle lines":" from the scan")+
-      " and moves about "+(f.est.perPt*100).toFixed(1)+"% win chance per point, the usual spread of "+(tag(p.sport)||p.sport)+" results. Fair "+amer(rc.fairUS)+". Bet size is half Kelly on your bankroll, max $"+maxBet+"."));
+      " and moves about "+(f.est.perPt*100).toFixed(1)+"% win chance per point, the usual spread of "+(tag(p.sport)||p.sport)+" results. Fair "+amer(rc.fairUS)+". "+(rc.fullStake!=null?"Bet size is half the usual half Kelly, since an estimate can be off ($"+rc.fullStake+" if this were Pinnacle's own price), max $"+maxBet+".":"Bet size is half Kelly on your bankroll, max $"+maxBet+".")));
   } else box.append(el("div","mu","Against Pinnacle's no-vig "+amer(rc.fairUS)+(moved?" at "+lineAt(p,t):"")+(f.src==="live"?" from your price check at "+azText(f.at):f.src==="lines"?" from the "+(f.at?azText(f.at)+" ":"")+"scan's Pinnacle lines":" from the scan")+". Bet size is half Kelly on your bankroll, max $"+maxBet+"."));
   const off=sideOff(v,seenPrices(p,key));
   if(off!=null) box.append(el("div","lvv thin",amer(v)+" is far from the "+amer(off)+" seen for "+p.sel+". Check you picked the right side."));
