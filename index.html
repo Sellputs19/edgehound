@@ -373,9 +373,14 @@ function parseCirca(values){ // Circa_Check!A2:J rows: Key, Logged, Sport, Match
   });
   return out;
 }
+// Picks tab only: books Kyle no longer bets (Dec 22: "Can they be hidden on the app but still tracked"). theScore alerts are off from
+// Sun 12/20 6 PM Arizona; Hard Rock is out of the scan (INCLUDE_HARD_ROCK = False). The scan still logs their picks to Sharp_Scan,
+// so Stats, the Edge tab and the timing map keep counting them for a later look at adding theScore back.
+const PICKS_HIDE = [/^thescore/i, /^hard ?rock/i];
+function pickHidden(p){ const b=String(p.book||"").trim(); return PICKS_HIDE.some(r=>r.test(b)); }
 function upcoming(picks, rule, nowMs){
   const t=(RULES[rule]||RULES.C).test;
-  return picks.filter(p=>p.startMs&&p.startMs>nowMs&&!p.result&&p.price!=null&&t(p));
+  return picks.filter(p=>p.startMs&&p.startMs>nowMs&&!p.result&&p.price!=null&&!pickHidden(p)&&t(p));
 }
 function pickKey(p){ return [p.event,p.market,p.sel,p.book].join("|"); }
 // find a pick's current row again (the scan re-sorts the tab every run)
@@ -1062,6 +1067,8 @@ function renderRules(){
   s.value=rule; s.onchange=()=>{rule=s.value; store.set("rule",rule); openForm=null; renderAll(); const n=$("#p-rule"); if(n) n.focus();};
   lab.append(s); b.append(lab);
   b.append(el("div","rulenote",RULES[rule].note.charAt(0).toUpperCase()+RULES[rule].note.slice(1)+". Only games that haven't started."+(bankroll?" Bet = half Kelly on your $"+Math.round(bankroll).toLocaleString("en-US")+" bankroll, max $"+maxBet+".":"")));
+  const nowMs=Date.now(), hid=picks.filter(p=>p.startMs&&p.startMs>nowMs&&!p.result&&p.price!=null&&pickHidden(p)).length;
+  b.append(el("div","rulenote","theScore and Hard Rock picks are hidden here"+(hid?" ("+hid+" open now)":"")+". The scan still logs them, so Stats and the Edge tab keep tracking them."));
 }
 function renderPicks(){
   const box=$("#picks"); box.textContent="";
