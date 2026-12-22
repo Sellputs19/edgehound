@@ -1693,12 +1693,15 @@ function chChips(list, cur, pick){ const r=el("div","chseg"); list.forEach(([k,t
 // Circa check: running average CLV (vs Pinnacle's close, from Sharp_Scan) by what Circa said at pick time, from the first Circa_Check row on
 const CC_GROUPS=[["agree","Circa agrees",""],["dis","Circa disagrees","dis"],["none","No Circa price","ex"]];
 const CC_MIN=5;   // the lines start once each group has this many graded picks, so one or two early picks don't swing the scale
+// which picks the chart counts: your Telegram alert range (RULES.tg, the default, Kyle Dec 22) or every scan pick
+const CC_SCOPES=[["tg","Alert range"],["all","All picks"]];
+let ccScope=store.get("ccScope","tg");
 function ccStats(xs){ const n=xs.length; if(!n) return {n:0,avg:null,se:null}; const m=xs.reduce((a,b)=>a+b,0)/n; const v=n>1?xs.reduce((a,b)=>a+(b-m)*(b-m),0)/(n-1):0; return {n,avg:m,se:n>1?Math.sqrt(v/n):null}; }
-function chCirca(ps, from){
+function chCirca(ps, from, test){
   if(!circa) return null;
   const starts=Object.values(circa).map(c=>c.loggedMs).filter(Boolean); if(!starts.length) return null;
   const t0=Math.min(...starts), d0=Math.max(from,Math.floor(azSerial(t0)));
-  const list=(ps||[]).filter(p=>p.clv!=null&&p.loggedMs&&p.loggedMs>=t0&&Math.floor(azSerial(p.loggedMs))>=d0)
+  const list=(ps||[]).filter(p=>p.clv!=null&&p.loggedMs&&p.loggedMs>=t0&&Math.floor(azSerial(p.loggedMs))>=d0&&(!test||(p.price!=null&&test(p))))
     .map(p=>{ const c=circaFor(p); return {d:Math.floor(azSerial(p.loggedMs)),g:c?c.st:"none",clv:p.clv}; }).sort((a,b)=>a.d-b.d);
   const by={agree:[],dis:[],none:[]}, days=[...new Set(list.map(x=>x.d))], pts=[];
   let i=0;
@@ -1757,11 +1760,14 @@ function renderCharts(){
         row.append(el("div","k",r.k),tr,vv); list.append(row); });
       c.append(list); } }
   // 5. is the Circa check useful?
-  { const c=chCard(box,"Is the Circa check useful?","Average CLV against Pinnacle's close for every scan pick, split by what Circa (Betfair for soccer and Euroleague) said when the pick was logged, the same tag your alerts and picks show. Each line is the running average up to that day. If Circa's opinion helps, green stays above red and the gap holds or grows as picks pile up.");
-    const cr=tmPicks?chCirca(tmPicks,from):null;
+  { if(!CC_SCOPES.some(x=>x[0]===ccScope)) ccScope="tg";
+    const c=chCard(box,"Is the Circa check useful?",null);
+    c.append(chChips(CC_SCOPES,ccScope,k=>{ ccScope=k; store.set("ccScope",k); renderCharts(); }));
+    c.append(el("p","sub","Average CLV against Pinnacle's close for "+(ccScope==="tg"?"scan picks in your alert range, the ones your phone gets":"every scan pick, alerted or not")+", split by what Circa (Betfair for soccer and Euroleague) said when the pick was logged, the same tag your alerts and picks show. Each line is the running average up to that day. If Circa's opinion helps, green stays above red and the gap holds or grows as picks pile up."));
+    const cr=tmPicks?chCirca(tmPicks,from,ccScope==="tg"?RULES.tg.test:null):null;
     if(!circa) c.append(el("p","mu","Loading the Circa_Check tab…"));
     else if(!tmPicks) c.append(el("p","mu",tmErr?"Your scan picks couldn't be read ("+tmErr+").":"Loading your scan picks…"));
-    else if(!cr||cr.pts.length<2) c.append(el("p","mu","Not enough graded picks"+sinceTxt+" yet: each group needs "+CC_MIN+" with a closing line."));
+    else if(!cr||cr.pts.length<2) c.append(el("p","mu","Not enough graded picks"+(ccScope==="tg"?" in your alert range":"")+sinceTxt+" yet: each group needs "+CC_MIN+" with a closing line."));
     else { const last=cr.pts[cr.pts.length-1], fmt=s=>s.n?chPct(s.avg)+" on "+s.n:"none yet";
       chLegend(c,CC_GROUPS.filter(([g])=>cr.shown.includes(g)).map(([g,name,cls])=>[cls,name,fmt(last[g])]));
       const h=el("div"); c.append(h);
