@@ -373,14 +373,6 @@ function parseCirca(values){ // Circa_Check!A2:J rows: Key, Logged, Sport, Match
   });
   return out;
 }
-function circaFor(p){ return circa?circa[ccKey(p.event,p.market,p.line,p.side)]||null:null; }
-function circaTag(p){
-  if(!circa) return null;   // Circa_Check not read yet: say nothing rather than "no price"
-  const c=circaFor(p), lb=c?c.label:(CC_BETFAIR.includes(String(p.sport).toLowerCase())?"Betfair":"Circa");
-  if(!c||c.st==="none") return el("span","cc none","No "+lb+" price");
-  const v=(c.ev>0?"+":"")+c.ev.toFixed(1)+"%";
-  return el("span","cc"+(c.st==="dis"?" dis":""),lb+(c.st==="dis"?" disagrees ":" agrees ")+v);
-}
 function upcoming(picks, rule, nowMs){
   const t=(RULES[rule]||RULES.C).test;
   return picks.filter(p=>p.startMs&&p.startMs>nowMs&&!p.result&&p.price!=null&&t(p));
@@ -839,6 +831,15 @@ const store={get(k,d){try{const v=localStorage.getItem("btp."+k);return v==null?
 let dash=null, edge=null, statsErr="", sched=null, schedErr="", schedKey="";
 let txOK=null, queue=store.get("queue",[]), qBusy=false, fresh=null, loadErr="", loading=false, stakeOpen={};
 let circa=null, bonusCr=null, bonusErr="", bnForm=false, bnBusy=false, bnMsg=null, bnDel=null;
+// Circa tag helpers live in this block, next to el() and the circa data they read
+function circaFor(p){ return circa?circa[ccKey(p.event,p.market,p.line,p.side)]||null:null; }
+function circaTag(p){
+  if(!circa) return null;   // Circa_Check not read yet: say nothing rather than "no price"
+  const c=circaFor(p), lb=c?c.label:(CC_BETFAIR.includes(String(p.sport).toLowerCase())?"Betfair":"Circa");
+  if(!c||c.st==="none") return el("span","cc none","No "+lb+" price");
+  const v=(c.ev>0?"+":"")+c.ev.toFixed(1)+"%";
+  return el("span","cc"+(c.st==="dis"?" dis":""),lb+(c.st==="dis"?" disagrees ":" agrees ")+v);
+}
 let skips={}, skipForm=null, mcp=null, unit=75, maxBet=150, bankroll=null, picks=[], scanRaw=[], wagers=[], wFirst=2, lastRow=1, rule=store.get("rule","tg"), openForm=null, logPrefill=null, busy=false;
 const seenBefore=store.get("seen",0);
 
