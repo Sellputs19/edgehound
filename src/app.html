@@ -325,8 +325,13 @@ function tag(s){ return TAG[String(s).toLowerCase()]||String(s).toUpperCase(); }
 function amer(p){ return p==null?"":(p>0?"+"+p:String(p)); }
 function toDec(a){ return a>0?1+a/100:1+100/Math.abs(a); }
 function decToAmer(d){ if(!(d>1)) return null; return d>=2?Math.round((d-1)*100):-Math.round(100/(d-1)); }
-// worst price that still beats Pinnacle's no-vig price by 1%, same as the alert's "min"
-function walkAway(fair){ if(!(fair>0&&fair<1)) return null; return decToAmer(1.01/fair); }
+// worst price that still beats Pinnacle's no-vig price by 1%, same as the alert's "min": rounded to the safe side (up for + prices, toward -100 for - prices), so the price shown always passes the 1% walk-away
+function walkAway(fair){ if(!(fair>0&&fair<1)) return null; const d=1.01/fair; if(!(d>1.0001)) return null;
+  return d>=2?Math.ceil((d-1)*100-1e-9):-Math.floor(100/(d-1)+1e-9); }
+// an edge in % for the screen: cut down to one decimal, never rounded up, so +0.96% shows +0.9% and never looks like it clears 1% or 1.5% when it doesn't
+function edgeTxt(e){ if(e==null||!isFinite(e)) return "?"; let t=e>=0?Math.floor(e*10+1e-8)/10:Math.round(e*10)/10; if(t===0) t=0; return (t>0?"+":"")+t.toFixed(1)+"%"; }
+// 1.5% or more is a bet, 1% to 1.5% is thin, under 1% is past your walk-away (on the unrounded edge; edgeTxt never shows a number on the wrong side of these)
+function edgeVerdict(e){ return e+1e-9>=1.5?"good":e+1e-9>=1?"thin":"gone"; }
 // selection without its line; Over/Under for totals (how the sheet's script writes Wagers)
 function cleanSel(sel, market){ sel=String(sel||"").trim(); if(market==="Total") return sel.split(/\s+/)[0]; if(market==="Spread") return sel.replace(/\s+[+-]?\d+(\.\d+)?$/,""); return sel; }
 function ownLine(p){ if(p.market==="Moneyline") return 0; if(p.market==="Spread"){ const m=String(p.sel).match(/([+-]?\d+(?:\.\d+)?)$/); return m?Number(m[1]):num(p.line); } return num(p.line); }
@@ -584,11 +589,11 @@ function liveCheck(p, data, nowMs){
   [[p.book,p.price],[p.book2,p.price2]].forEach(([title,was])=>{ if(!title||was==null) return;
     const bk=bks[String(title).toLowerCase()], dec=livePrice(bk,p.market,line,side,data.h,data.a);
     const lines=dec?[]:liveLines(bk,p.market,line,side);
-    const now=dec?decToAmer(dec):null, edge=dec&&fair!=null?Math.round((fair*dec-1)*1000)/10:null;
-    out.books.push({book:title, was, now, dec, edge, edge2:dec&&out.fair2!=null?Math.round((out.fair2*dec-1)*1000)/10:null,
+    const now=dec?decToAmer(dec):null, edge=dec&&fair!=null?(fair*dec-1)*100:null;
+    out.books.push({book:title, was, now, dec, edge, edge2:dec&&out.fair2!=null?(out.fair2*dec-1)*100:null,
       upd:bk&&bk.upd, posted:!!bk, newLine:lines.length?lineTxt(lines[0]):null, newOwn:lines.length?(p.market==="Spread"&&side!=="home"?-lines[0]:lines[0]):null,
       newPrice:lines.length?decToAmer(livePrice(bk,p.market,lines[0],side,data.h,data.a)):null,
-      verdict:!dec?"none":edge==null?"nofair":edge>=1.5?"good":edge>=1?"thin":"gone"});
+      verdict:!dec?"none":edge==null?"nofair":edgeVerdict(edge)});
   });
   return out;
 }
@@ -606,7 +611,7 @@ function suggestedStake(price, edgePct, bank, cap){ if(price==null||!(edgePct>0)
 // a price you type, checked against the pick's Pinnacle no-vig chance: same 1.5% alert bar and 1% walk-away as Check price, same bet size rule as above
 function priceRecheck(price, fair, bank, cap){
   if(!(fair>0&&fair<1)||price==null||!isFinite(price)||Math.abs(price)<100) return null;
-  const edge=Math.round((fair*toDec(price)-1)*10000)/100, verdict=edge>=1.5?"good":edge>=1?"thin":"gone";
+  const edge=(fair*toDec(price)-1)*100, verdict=edgeVerdict(edge);
   return {price, fair, edge, verdict, stake:verdict==="gone"?null:suggestedStake(price,edge,bank,cap), walk:walkAway(fair), fairUS:decToAmer(1/fair)};
 }
 // ---- the pick at another line: a spread or total you got at a different number than the scan's ----
@@ -890,7 +895,7 @@ function bonusBalances(credits, wagers, today){
   }).sort((a,b)=>b.left-a.left||a.book.localeCompare(b.book));
 }
 function serialText(s){ const d=new Date((s-25569)*86400e3); return (d.getUTCMonth()+1)+"/"+d.getUTCDate(); }
-if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,lineAt,sameLine,fairAtLine,pinLineNow,liveCheck,lineEst,estAtLine,estLimit,nCdf,nInv,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
+if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,lineAt,sameLine,fairAtLine,pinLineNow,liveCheck,lineEst,estAtLine,estLimit,nCdf,nInv,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,edgeTxt,edgeVerdict,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
 
 </script>
 <script>
@@ -1092,7 +1097,7 @@ function pickEmpty(){
 }
 function stakeNote(w){
   const box=el("div","live"), k=v=>"$"+Math.round(v).toLocaleString("en-US");
-  box.append(el("div",null,"Half Kelly: your "+k(w.bank)+" bankroll × "+w.edge.toFixed(1)+"% edge × ½ ÷ "+w.b+" (what $1 wins at this price) = "+m2(w.raw)+"."));
+  box.append(el("div",null,"Half Kelly: your "+k(w.bank)+" bankroll × "+edgeTxt(w.edge).replace("+","")+" edge × ½ ÷ "+w.b+" (what $1 wins at this price) = "+m2(w.raw)+"."));
   box.append(el("div",null,w.capped?"That's over your $"+w.cap+" max bet (Dashboard F29), so it's capped at $"+w.stake+".":w.floored?"That rounds to less than $5, so it's the $5 minimum.":"Rounded to the nearest $5: $"+w.stake+"."));
   box.append(el("div","mu","Bankroll is your Dashboard's Total Bankroll. Edge is the pick's edge over Pinnacle's no-vig price at the scan. Your phone alert uses the same math."));
   return box;
@@ -1105,7 +1110,7 @@ function pickCard(p){
   top.append(l, el("span",null,azText(p.startMs,true)));
   c.append(top, el("div","sel",p.sel), el("div","mu",p.matchup));
   const pr=el("div","price"); const a=el("span"); a.append(el("b",null,amer(sp))," "+sb); pr.append(a);
-  pr.append(el("span",null,"Edge +"+(se!=null?se.toFixed(1):"?")+"%"));
+  pr.append(el("span",null,"Edge "+(se!=null?edgeTxt(se):"+?%")));
   { const ct=circaTag(p,v2?p.price2:null); if(ct) pr.append(ct); }
   const sw=stakeWhy(sp,se,bankroll,maxBet);
   if(sw){ const sv=el("button","why"); sv.type="button"; sv.setAttribute("aria-expanded",String(!!stakeOpen[key])); sv.setAttribute("aria-label","Bet $"+sw.stake+". Show how this stake is worked out");
@@ -1159,7 +1164,7 @@ async function runLiveCheck(p,key){
   }catch(e){ r={err:errText(e)}; }
   if(row){ // keep a plain record and drop the formula, so this check can never run (or spend a credit) again
     const b=(r&&r.books)||[], m=b[0]||{}, s=b[1]||{};
-    try{ await put(`Price_Check!G${row}:O${row}`,[[m.now!=null?m.now:(m.newLine?m.newLine+" "+amer(m.newPrice):""), m.edge!=null?m.edge:"", r&&r.fair!=null?decToAmer(1/r.fair):"",
+    try{ await put(`Price_Check!G${row}:O${row}`,[[m.now!=null?m.now:(m.newLine?m.newLine+" "+amer(m.newPrice):""), m.edge!=null?Math.round(m.edge*100)/100:"", r&&r.fair!=null?decToAmer(1/r.fair):"",
       s.book||"", s.now!=null?s.now:"", r.err?r.err:liveVerdict(r).text, r&&r.rem!=null?r.rem:"", p.event, ""]]); }catch(e){}
   }
   liveRes[key]=r; liveBusy[key]=false; renderPicks();
@@ -1168,9 +1173,9 @@ async function runLiveCheck(p,key){
 function liveVerdict(r){
   const bs=(r.books||[]).filter(b=>b.edge!=null).sort((x,y)=>y.edge-x.edge), best=bs[0], first=(r.books||[])[0]||{};
   if(best){ const at=best.book!==first.book?" at "+best.book:"";
-    if(best.verdict==="good") return {cls:"good",text:"Still a bet"+at+": "+(best.edge>0?"+":"")+best.edge.toFixed(1)+"% edge, 1.5% or more."};
-    if(best.verdict==="thin") return {cls:"thin",text:"Thin"+at+": +"+best.edge.toFixed(1)+"%, still above your 1% walk-away."};
-    return {cls:"gone",text:"Gone: "+(best.edge>0?"+":"")+best.edge.toFixed(1)+"% is below your 1% walk-away. Tap Line moved to log it."}; }
+    if(best.verdict==="good") return {cls:"good",text:"Still a bet"+at+": "+edgeTxt(best.edge)+" edge, 1.5% or more."};
+    if(best.verdict==="thin") return {cls:"thin",text:"Thin"+at+": "+edgeTxt(best.edge)+", still above your 1% walk-away."};
+    return {cls:"gone",text:"Gone: "+edgeTxt(best.edge)+" is below your 1% walk-away. Tap Line moved to log it."}; }
   if((r.books||[]).some(b=>b.dec)) return {cls:"thin",text:"The price is up, but Pinnacle doesn't quote this exact bet now, so the edge can't be worked out."};
   return {cls:"gone",text:"Not available at the scan's line right now."};
 }
@@ -1181,7 +1186,7 @@ function liveView(p,key){
   if(r.err){ box.append(el("div",null,r.err)); return box; }
   r.books.forEach(b=>{ const ln=el("div");
     if(b.now!=null){ ln.append(el("b",null,amer(b.now))," "+b.book+(b.now===b.was?" (same as the scan)":" (scan "+amer(b.was)+")"));
-      if(b.edge!=null) ln.append(" · edge ", el("b",b.edge>=1?"pos":"neg",(b.edge>0?"+":"")+b.edge.toFixed(1)+"%")); }
+      if(b.edge!=null) ln.append(" · edge ", el("b",edgeVerdict(b.edge)!=="gone"?"pos":"neg",edgeTxt(b.edge))); }
     else if(!b.posted) ln.textContent=b.book+" isn't posting this bet right now.";
     else if(b.newLine) ln.textContent=b.book+" moved the line: now "+b.newLine+" at "+amer(b.newPrice)+" (scan "+amer(b.was)+").";
     else ln.textContent=b.book+" has taken this bet down.";
@@ -1233,11 +1238,11 @@ function showRecheck(box,p,key,typed,book,typedLine){
         const why=es.why==="sport"?"There's no estimate for "+(tag(p.sport)||p.sport)+" lines, since a goal or a run changes too much. "
           : es.why==="far"?"That's more than "+es.max+" point"+(es.max===1?"":"s")+" from Pinnacle's line, too far to estimate. "
           : es.why==="key"?"There's no estimate across 3 or 7 in football, where results bunch up. ":"";
-        box.append(el("div","mu",why+"The "+(p.edge!=null?"+"+p.edge.toFixed(1)+"% ":"")+"edge on the card is for "+lineAt(p,ownLine(p))+" only. "+(liveArgs(p)?"Check price looks at Pinnacle again; if it has moved to "+lineAt(p,t)+", this box will judge it.":"")));
+        box.append(el("div","mu",why+"The "+(p.edge!=null?edgeTxt(p.edge)+" ":"")+"edge on the card is for "+lineAt(p,ownLine(p))+" only. "+(liveArgs(p)?"Check price looks at Pinnacle again; if it has moved to "+lineAt(p,t)+", this box will judge it.":"")));
         return null; } }
   }
   if(!f){ box.append(el("div","mu","The scan has no Pinnacle fair price for this pick, so the edge at "+amer(v)+" can't be worked out.")); return null; }
-  const rc=priceRecheck(v,f.fair,bankroll,maxBet), e=(rc.edge>0?"+":"")+rc.edge.toFixed(1)+"%"; rc.line=moved?t:null;
+  const rc=priceRecheck(v,f.fair,bankroll,maxBet), e=edgeTxt(rc.edge); rc.line=moved?t:null;
   const es=f.src==="est", ab=es?"about ":"";
   // an estimated fair price can be off (Marist, Dec 22: the 7:10 scan price had moved by the time of the bet), so an estimate gets half the usual bet, $5 steps, $5 minimum
   if(es&&rc.stake!=null){ rc.fullStake=rc.stake; rc.stake=Math.max(5,5*Math.floor(rc.stake/10)); }
