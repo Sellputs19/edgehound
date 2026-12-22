@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EdgeHound</title>
-<meta name="claude:search" content="EdgeHound, a phone app for a sports betting tracker. It lists new sharp-scan picks that fit a chosen price rule, logs a placed bet to a Google Sheet in one tap, and settles open bets as win, loss, push or cash out, and records sportsbook deposits and withdrawals, several at once. Its Stats tab maps which days and hours edges show up and how long they last, and a header button counts down to the next scheduled scan and opens the weekly scan schedule. Looks like a polished finance app: a green header with the hound mark, calm white cards and a dark mode. Also called a bet logger or wager tracker.">
+<meta name="claude:search" content="EdgeHound, a phone app for a sports betting tracker. It lists new sharp-scan picks that fit a chosen price rule, logs a placed bet to a Google Sheet in one tap, and settles open bets as win, loss, push or cash out, and records sportsbook deposits and withdrawals, several at once. Its Stats tab maps which days and hours edges show up and how long they last, and charts show real profit against what closing line value predicts, bankroll against money deposited, weekly profit and average CLV by book, sport, bet type or price; a header button counts down to the next scheduled scan and opens the weekly scan schedule. Looks like a polished finance app: a green header with the hound mark, calm white cards and a dark mode. Also called a bet logger or wager tracker.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&display=swap" rel="stylesheet">
 <style>
@@ -152,6 +152,36 @@ tr.mine td{background:var(--tint);font-weight:600}
 /* money view */
 .mvg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .card.mv.off{opacity:.6}
+
+/* charts on the Stats tab (plain SVG, drawn at the card's own width) */
+.chc{position:relative;border:1px solid var(--line);border-radius:var(--r);background:var(--card);box-shadow:var(--shadow);padding:14px 14px 10px;margin-bottom:12px}
+.chc h3{font-size:15px;font-weight:700;letter-spacing:-.01em;margin:0 0 2px}
+.chc .sub{margin:0 0 8px}
+.chleg{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--mute);margin:2px 0 6px}
+.chleg span{display:inline-flex;align-items:center;gap:6px}.chleg b{color:var(--ink);font-variant-numeric:tabular-nums}
+.chleg i{width:18px;height:0;border-top:2.5px solid var(--gdeep)}.chleg i.ex{border-top:2px dashed var(--mute)}
+.chplot{position:relative;min-height:190px}
+.chsvg{display:block;touch-action:pan-y;-webkit-tap-highlight-color:transparent}
+.chsvg text{font:11.5px var(--f);fill:var(--mute);font-variant-numeric:tabular-nums}
+.chsvg .grid{stroke:var(--line);stroke-width:1}.chsvg .zero{stroke:var(--mute);stroke-opacity:.55;stroke-width:1}
+.chsvg .ln{fill:none;stroke:var(--gdeep);stroke-width:2.25;stroke-linejoin:round;stroke-linecap:round}
+.chsvg .ln.ex{stroke:var(--mute);stroke-dasharray:5 4;stroke-width:2}
+.chsvg .ar{fill:var(--gdeep);fill-opacity:.1}
+.chsvg .bp{fill:var(--gdeep)}.chsvg .bn{fill:var(--neg)}.chsvg .bar.on{stroke:var(--ink);stroke-width:1.5}
+.chsvg .cross{stroke:var(--ink);stroke-opacity:.35;stroke-width:1}
+.chsvg .dot{stroke:var(--card);stroke-width:2;fill:var(--gdeep)}.chsvg .dot.ex{fill:var(--mute)}
+.chtip{position:absolute;top:0;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12.5px;line-height:1.4;padding:6px 10px;border-radius:9px;white-space:nowrap;transform:translateX(-50%);font-variant-numeric:tabular-nums;z-index:2;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.chtip b{font-weight:650}
+.chseg{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}.chseg .chip{min-height:36px;padding:0 12px}
+.chrows{display:grid;gap:10px}
+.chrow{display:grid;grid-template-columns:minmax(0,7.5em) minmax(0,1fr) auto;align-items:center;gap:10px;font-size:13.5px}
+.chrow .k{line-height:1.2}
+.chrow .tr{position:relative;height:16px}
+.chrow .tr::before{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;border-left:1px solid var(--line)}
+.chrow .br{position:absolute;top:1px;height:14px;border-radius:4px;background:var(--gdeep)}.chrow .br.n{background:var(--neg)}
+.chrow .v{text-align:right;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap;min-width:5.2em}
+.chrow .v small{display:block;font-weight:400;color:var(--mute);font-size:11.5px}
+.chrow.few{opacity:.5}
 
 @media(min-width:700px){main{padding-top:20px}.sel{font-size:20px}h1{font-size:24px}}
 @media(max-width:380px){nav{padding:6px 8px}nav button{font-size:12.5px}.big b{font-size:18px}th,td{padding:8px 6px}.stats>span:not(.fresh){padding:0 12px}.card{padding:13px 14px}}
@@ -361,12 +391,12 @@ function cashStake(w){ return String(w.stakeType||"").trim()==="Bonus"?0:cashPar
 function cashOutProfit(w, paid){ return Math.round((Number(paid)-cashStake(w))*100)/100; }
 // "" is not an amount; returns a number from 0 up, to the cent, or null
 function readPaid(v){ const t=String(v==null?"":v).trim(); if(t==="") return null; const n=Number(t.replace(/[$,\s]/g,"")); return isFinite(n)&&n>=0?Math.round(n*100)/100:null; }
-function parseWagers(values, firstRow){ // rows of A:AA starting at firstRow
+function parseWagers(values, firstRow){ // rows of A:AC starting at firstRow (AC = CLV %, filled by the scan)
   const out=[];
   (values||[]).forEach((r,i)=>{ if(!r||!String(r[0]||"").trim()) return;
     const y=r[24];
     out.push({row:firstRow+i, date:r[0], model:r[1], book:r[2], sport:r[3], matchup:r[4], sel:r[5], market:r[6], line:r[7], odds:num(r[8]), stake:num(r[9]),
-      stakeType:r[10]||"", bonus:bonusOf(num(r[9]),r[10],r[25]), result:r[11]||"", profit:num(r[12]), settled:String(r[15]).toUpperCase()==="TRUE", cashOut:num(r[26]), scanBook:r[20]||"", scanLine:r[21]==null?"":r[21], start:startSerial(y,r[0]), day:dateSerial(r[0])}); });
+      stakeType:r[10]||"", bonus:bonusOf(num(r[9]),r[10],r[25]), result:r[11]||"", profit:num(r[12]), settled:String(r[15]).toUpperCase()==="TRUE", cashOut:num(r[26]), clv:num(r[28]), scanBook:r[20]||"", scanLine:r[21]==null?"":r[21], start:startSerial(y,r[0]), day:dateSerial(r[0])}); });
   return out;
 }
 
@@ -888,7 +918,7 @@ async function load(){
     // asked for together, so EdgeHound sends them to your script as one request
     const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX);
     const [scan,colA]=await Promise.all([get("Sharp_Scan!A2:X250"),get("Wagers!A1:A1000")]);
-    const lr=lastFilledRow(colA), wv=await get(`Wagers!A2:AA${lr}`);
+    const lr=lastFilledRow(colA), wv=await get(`Wagers!A2:AC${lr}`);
     const [d,e,sk,sch,c,bn]=await Promise.all([dP,eP,skP,schP,cfP,bnP]);
     const data={at:Date.now(), scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null,
       errs:{stats:d.e||e.e?errText(d.e||e.e):"", sched:sch.e?errText(sch.e):"", cf:c.e?errText(c.e):"", bonus:bn.e?errText(bn.e):""}};
@@ -1491,6 +1521,181 @@ function tableOf(rows,cols,mineTest){
   rows.forEach(r=>{ const tr=el("tr",mineTest&&mineTest(r)?"mine":null); cols.forEach((c,i)=>{ const td=el("td",i&&c[2]?sign(r[c[1]]):null,r[c[1]]||"–"); tr.append(td); }); tb.append(tr); });
   t.append(tb); w.append(t); return w;
 }
+// ---- Charts (Stats tab): drawn as plain SVG from Wagers (incl. its CLV column AC) and the Bankroll & Cashflow log; no outside library ----
+const CH_FRAMES=[["all","All time"],["m3","Last 3 months"],["d30","Last 30 days"]];
+const CH_GROUPS=[["book","Book"],["sport","Sport"],["market","Bet type"],["price","Price"]];
+const CH_PRICE=[["-176 or shorter",-1e9,-176],["-175 to -111",-175,-111],["-110 to +110",-110,110],["+111 to +150",111,150],["+151 to +200",151,200],["+201 or longer",201,1e9]];   // your rule buckets
+const CH_OFF_BOOKS=["hardrock","thescore"];   // books you no longer use (Kyle, Dec 21): left out of "Where your edge is"
+const CH_FEW=10;   // fewer bets with a closing line than this: shown faded
+let chFrame=store.get("chFrame","all"), chGroup=store.get("chGroup","book"), chMetric=store.get("chMetric","clv");
+function chR2(n){ return Math.round(n*100)/100; }
+function chFrom(key, today){ return key==="d30"?today-29:key==="m3"?today-90:-Infinity; }
+function chSettled(ws){ return (ws||[]).filter(w=>w.profit!=null&&w.day!=null&&/^(win|loss|push|cash out)$/i.test(String(w.result).trim())); }
+function chHasClv(w){ return w.clv!=null&&!(w.bonus>0)&&w.stake>0; }   // a bonus part changes what a bet is worth, so those are left out of CLV math
+function chPrice(o){ if(o==null) return null; const r=Math.round(o), b=CH_PRICE.find(x=>r>=x[1]&&r<=x[2]); return b?b[0]:null; }
+function chWeek(s){ const dow=((s-25569)%7+11)%7; return s-((dow+6)%7); }   // Monday of the week (serial days; 1970-01-01 was a Thursday)
+// a bet counts once it has a result (Win, Loss, Push, Cash Out) and a profit, as the sheet counts it
+// cumulative real profit against what closing line value says it should be (stake × CLV), settled bets with a closing line, by bet date
+function chExpected(ws, from){
+  const list=chSettled(ws).filter(w=>chHasClv(w)&&w.day>=from).sort((a,b)=>a.day-b.day||a.row-b.row);
+  let a=0, e=0; const by={};
+  list.forEach(w=>{ a+=w.profit; e+=w.stake*w.clv/100; by[w.day]={d:w.day,act:chR2(a),exp:chR2(e)}; });
+  return {pts:Object.values(by).sort((x,y)=>x.d-y.d), n:list.length, first:list.length?list[0].day:null};
+}
+// bankroll before open bets = deposits - withdrawals + settled profit, day by day
+function chBankroll(ws, entries, today){
+  const ev={}, add=(d,k,v)=>{ if(d==null) return; (ev[d]=ev[d]||{dep:0,pl:0})[k]+=v; };
+  (entries||[]).forEach(e=>add(e.day,"dep",e.type==="Deposit"?e.amt:-e.amt));
+  chSettled(ws).forEach(w=>add(w.day,"pl",w.profit));
+  const days=Object.keys(ev).map(Number).sort((a,b)=>a-b); if(!days.length) return [];
+  let dep=0, pl=0; const out=[], end=Math.max(today,days[days.length-1]);
+  for(let d=days[0]; d<=end; d++){ const e=ev[d]; if(e){ dep+=e.dep; pl+=e.pl; } out.push({d,dep:chR2(dep),pl:chR2(pl),bank:chR2(dep+pl)}); }
+  return out;
+}
+function chWeeks(ws, from){
+  const by={};
+  chSettled(ws).filter(w=>w.day>=from).forEach(w=>{ const k=chWeek(w.day), x=by[k]=by[k]||{w:k,pl:0,n:0,exp:0,ne:0};
+    x.pl+=w.profit; x.n++; if(chHasClv(w)){ x.exp+=w.stake*w.clv/100; x.ne++; } });
+  return Object.values(by).sort((a,b)=>a.w-b.w).map(x=>({...x,pl:chR2(x.pl),exp:chR2(x.exp)}));
+}
+// settled bets grouped by book, sport, bet type or price: count, profit, ROI, stake-weighted average CLV
+// books you no longer use (Hard Rock and theScore) are left out of the whole section, so it shows only where you can still bet
+function chBreak(ws, from, by){
+  const g={};
+  chSettled(ws).filter(w=>w.day>=from&&!CH_OFF_BOOKS.includes(bookKey(w.book))).forEach(w=>{
+    const k=by==="book"?wagerBook(w.book):by==="sport"?(String(w.sport||"").trim()||"Other"):by==="market"?(String(w.market||"").trim()||"Other"):chPrice(w.odds);
+    if(!k) return;
+    const x=g[k]=g[k]||{k,n:0,pl:0,st:0,cs:0,cc:0,nc:0}; x.n++; x.pl+=w.profit; x.st+=w.stake||0;
+    if(chHasClv(w)){ x.cs+=w.stake; x.cc+=w.stake*w.clv/100; x.nc++; } });
+  const rows=Object.values(g).map(x=>({k:x.k,n:x.n,pl:chR2(x.pl),roi:x.st?x.pl/x.st*100:null,clv:x.cs?x.cc/x.cs*100:null,nc:x.nc}));
+  if(by==="price") rows.sort((a,b)=>CH_PRICE.findIndex(p=>p[0]===a.k)-CH_PRICE.findIndex(p=>p[0]===b.k));
+  else rows.sort((a,b)=>chMetric==="pl"?b.pl-a.pl:((b.clv==null?-1e9:b.clv)-(a.clv==null?-1e9:a.clv))||b.n-a.n);
+  return rows;
+}
+function chTicks(lo, hi, n){
+  const raw=(hi-lo)/n, mag=Math.pow(10,Math.floor(Math.log10(raw))), f=raw/mag, step=(f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*mag;
+  const out=[]; for(let v=Math.floor(lo/step)*step; v<=Math.ceil(hi/step)*step+step/2; v+=step) out.push(chR2(v)); return out;
+}
+function chMoney(v){ const a=Math.abs(v), s=v<0?"-$":"$"; return a>=1000?s+(Math.round(a/100)/10).toLocaleString("en-US")+"k":s+Math.round(a); }
+function chSigned(v){ return (v>0?"+":v<0?"-":"")+"$"+Math.abs(Math.round(v)).toLocaleString("en-US"); }
+function chPct(v){ return v==null?"–":(v>0?"+":"")+v.toFixed(1)+"%"; }
+
+// ---- drawing ----
+const CH_NS="http://www.w3.org/2000/svg";
+function chSvg(t, a, txt){ const e=document.createElementNS(CH_NS,t); Object.keys(a||{}).forEach(k=>e.setAttribute(k,a[k])); if(txt!=null) e.textContent=txt; return e; }
+const chRO=typeof ResizeObserver!=="undefined"?new ResizeObserver(es=>es.forEach(e=>{ const h=e.target, w=Math.round(e.contentRect.width); if(h._draw&&w>0&&w!==h._w){ h._w=w; h._draw(w); } })):null;
+function chMount(holder, draw){ holder._draw=draw; holder.style.minHeight="190px"; if(chRO) chRO.observe(holder); else draw(Math.max(300,holder.clientWidth||340)); }
+function chTip(plot, x, W, lines){
+  let t=plot.querySelector(".chtip"); if(!t){ t=el("div","chtip"); plot.append(t); }
+  t.textContent=""; lines.forEach((l,i)=>{ if(i) t.append(el("br")); if(i===0) t.append(el("b",null,l)); else t.append(l); });
+  const half=Math.min(t.offsetWidth/2||70, W/2); t.style.left=Math.max(half,Math.min(W-half,x))+"px"; t.classList.remove("hidden");
+}
+function chHideTip(plot){ const t=plot.querySelector(".chtip"); if(t) t.classList.add("hidden"); }
+// axes shared by both charts; returns the scales
+function chFrame0(s, W, H, lo, hi, yFmt){
+  const L=48, R=10, T=8, B=24, tk=chTicks(lo,hi,4); lo=tk[0]; hi=tk[tk.length-1];
+  const Y=v=>T+(hi-v)/(hi-lo||1)*(H-T-B);
+  tk.forEach(v=>{ s.append(chSvg("line",{class:v===0?"zero":"grid",x1:L,x2:W-R,y1:Y(v),y2:Y(v)})); s.append(chSvg("text",{x:L-6,y:Y(v)+4,"text-anchor":"end"},yFmt(v))); });
+  return {L,R,T,B,Y,iw:W-L-R};
+}
+// lines over serial days: series [{cls, vals}], the first one gets the area when area is set
+function chLine(holder, o){
+  chMount(holder, W=>{
+    holder.textContent="";
+    const H=190, xs=o.xs, all=[].concat(...o.series.map(s=>s.vals));
+    let lo=Math.min(o.zeroFloor?0:Infinity,...all), hi=Math.max(o.zeroFloor?0:-Infinity,...all);
+    if(!o.zeroFloor){ const pad=(hi-lo)*0.08||10; lo-=pad; hi+=pad; } if(hi===lo) hi=lo+1;
+    const s=chSvg("svg",{class:"chsvg",width:W,height:H,viewBox:"0 0 "+W+" "+H,role:"img","aria-label":o.label});
+    const f=chFrame0(s,W,H,lo,hi,chMoney), x0=xs[0], x1=xs[xs.length-1], X=d=>f.L+(x1===x0?f.iw/2:(d-x0)/(x1-x0)*f.iw);
+    const nl=Math.max(2,Math.min(5,Math.floor(f.iw/78)));
+    for(let i=0;i<nl;i++){ const d=Math.round(x0+(x1-x0)*i/(nl-1)); s.append(chSvg("text",{x:X(d),y:H-6,"text-anchor":i===0?"start":i===nl-1?"end":"middle"},serialText(d))); if(x1===x0) break; }
+    const path=vals=>vals.map((v,i)=>(i?"L":"M")+X(xs[i]).toFixed(1)+","+f.Y(v).toFixed(1)).join("");
+    if(o.area){ const v=o.series[0].vals, base=f.Y(Math.max(lo,Math.min(0,hi))); s.append(chSvg("path",{class:"ar",d:path(v)+"L"+X(xs[xs.length-1]).toFixed(1)+","+base+"L"+X(xs[0]).toFixed(1)+","+base+"Z"})); }
+    o.series.slice().reverse().forEach(sr=>s.append(chSvg("path",{class:"ln "+(sr.cls||""),d:path(sr.vals)})));
+    const cross=chSvg("line",{class:"cross",y1:f.T,y2:H-f.B,visibility:"hidden"}), dots=o.series.map(sr=>chSvg("circle",{class:"dot "+(sr.cls||""),r:4.5,visibility:"hidden"}));
+    s.append(cross); dots.forEach(d=>s.append(d));
+    const hit=chSvg("rect",{x:f.L,y:0,width:f.iw,height:H,fill:"transparent"}); s.append(hit);
+    const plot=el("div","chplot"); plot.append(s); holder.append(plot);
+    const show=ev=>{ const r=s.getBoundingClientRect(), px=ev.clientX-r.left, d=x0+(px-f.L)/(f.iw||1)*(x1-x0);
+      let i=0, best=Infinity; xs.forEach((x,j)=>{ const dd=Math.abs(x-d); if(dd<best){ best=dd; i=j; } });
+      const cx=X(xs[i]); cross.setAttribute("x1",cx); cross.setAttribute("x2",cx); cross.setAttribute("visibility","visible");
+      dots.forEach((dt,k)=>{ dt.setAttribute("cx",cx); dt.setAttribute("cy",f.Y(o.series[k].vals[i])); dt.setAttribute("visibility","visible"); });
+      chTip(plot,cx,W,o.tip(i)); };
+    const hide=()=>{ cross.setAttribute("visibility","hidden"); dots.forEach(d=>d.setAttribute("visibility","hidden")); chHideTip(plot); };
+    hit.addEventListener("pointerdown",show); hit.addEventListener("pointermove",show);
+    hit.addEventListener("pointerleave",ev=>{ if(ev.pointerType==="mouse") hide(); });
+    s.addEventListener("pointercancel",hide);
+  });
+}
+// one bar per week, green above zero and red below; tap a bar for its numbers
+function chBars(holder, weeks){
+  chMount(holder, W=>{
+    holder.textContent="";
+    const H=190, vals=weeks.map(w=>w.pl), lo=Math.min(0,...vals), hi=Math.max(0,...vals,1);
+    const s=chSvg("svg",{class:"chsvg",width:W,height:H,viewBox:"0 0 "+W+" "+H,role:"img","aria-label":"Profit by week"});
+    const f=chFrame0(s,W,H,lo,hi,chMoney), n=weeks.length, band=f.iw/n, bw=Math.max(3,Math.min(26,band*0.68)), y0=f.Y(0);
+    const every=Math.max(1,Math.ceil(n/Math.max(2,Math.floor(f.iw/62))));
+    const plot=el("div","chplot"), bars=[];
+    weeks.forEach((w,i)=>{ const cx=f.L+band*(i+.5), y=f.Y(Math.max(0,w.pl)), h=Math.max(1.5,Math.abs(f.Y(w.pl)-y0));
+      const b=chSvg("rect",{class:"bar "+(w.pl<0?"bn":"bp"),x:cx-bw/2,y:w.pl<0?y0:y0-h,width:bw,height:h,rx:3}); s.append(b); bars.push(b);
+      if((n-1-i)%every===0) s.append(chSvg("text",{x:cx,y:H-6,"text-anchor":"middle"},serialText(w.w))); });
+    const hit=chSvg("rect",{x:f.L,y:0,width:f.iw,height:H,fill:"transparent"}); s.append(hit);
+    plot.append(s); holder.append(plot);
+    const show=ev=>{ const r=s.getBoundingClientRect(), i=Math.max(0,Math.min(n-1,Math.floor((ev.clientX-r.left-f.L)/band))), w=weeks[i];
+      bars.forEach((b,j)=>b.classList.toggle("on",j===i));
+      chTip(plot,f.L+band*(i+.5),W,["Week of "+serialText(w.w),chSigned(w.pl)+" on "+w.n+(w.n===1?" bet":" bets"),w.ne?"CLV said "+chSigned(w.exp)+(w.ne<w.n?" ("+w.ne+" with a close)":""):"No closing lines that week"]); };
+    hit.addEventListener("pointerdown",show); hit.addEventListener("pointermove",show);
+    hit.addEventListener("pointerleave",ev=>{ if(ev.pointerType==="mouse"){ bars.forEach(b=>b.classList.remove("on")); chHideTip(plot); } });
+  });
+}
+function chCard(box, title, sub){ const c=el("div","chc"); c.append(el("h3",null,title)); if(sub) c.append(el("p","sub",sub)); box.append(c); return c; }
+function chLegend(c, items){ const lg=el("div","chleg"); items.forEach(([cls,name,val])=>{ const s=el("span"); if(cls!==null) s.append(el("i",cls||null)); s.append(name+" ",el("b",null,val)); lg.append(s); }); c.append(lg); }
+function chChips(list, cur, pick){ const r=el("div","chseg"); list.forEach(([k,t])=>{ const b=el("button","chip",t); b.type="button"; b.setAttribute("aria-pressed",String(cur===k)); b.onclick=()=>pick(k); r.append(b); }); return r; }
+
+function renderCharts(){
+  const box=$("#chartsview"); if(!box) return; box.textContent=""; if(chRO) chRO.disconnect();
+  box.append(el("h2",null,"Charts"));
+  box.append(chChips(CH_FRAMES,chFrame,k=>{ chFrame=k; store.set("chFrame",k); renderCharts(); }));
+  const today=Math.floor(azSerial(Date.now())), from=chFrom(chFrame,today), sinceTxt=chFrame==="all"?"":" in this time frame";
+  // 1. real profit vs what CLV says
+  { const ex=chExpected(wagers,from);
+    const c=chCard(box,"Profit vs what your CLV says","Your real profit next to the profit your closing line value predicts (stake × CLV), on "+ex.n+" settled bets with a closing line"+(ex.first!=null?" since "+serialText(ex.first):"")+". If the edge is real, the dashed line keeps climbing and real profit swings around it. The gap is luck.");
+    if(ex.pts.length<2) c.append(el("p","mu","Not enough settled bets with a closing line"+sinceTxt+" yet."));
+    else { const last=ex.pts[ex.pts.length-1]; chLegend(c,[["","Real profit",chSigned(last.act)],["ex","CLV says",chSigned(last.exp)]]);
+      const h=el("div"); c.append(h);
+      chLine(h,{label:"Real profit against expected profit from CLV",xs:ex.pts.map(p=>p.d),series:[{vals:ex.pts.map(p=>p.act)},{cls:"ex",vals:ex.pts.map(p=>p.exp)}],zeroFloor:true,
+        tip:i=>{ const p=ex.pts[i]; return [serialText(p.d),"Real "+chSigned(p.act),"CLV says "+chSigned(p.exp)]; }}); } }
+  // 2. bankroll vs money put in
+  { const all=chBankroll(wagers,cf&&cf.entries,today), pts=all.filter(p=>p.d>=from);
+    const c=chCard(box,"Bankroll vs money you put in","Deposits minus withdrawals, plus settled profit, by bet date. Open bets aren't counted. The space between the lines is what betting has made or lost.");
+    if(!cf) c.append(el("p","mu",cfErr?"Your Bankroll & Cashflow tab couldn't be read ("+cfErr+").":"Loading your deposits and withdrawals…"));
+    else if(pts.length<2) c.append(el("p","mu","Not enough history"+sinceTxt+" yet."));
+    else { const last=pts[pts.length-1]; chLegend(c,[["","Bankroll",usd0(last.bank)],["ex","Put in",usd0(last.dep)]]);
+      const h=el("div"); c.append(h);
+      chLine(h,{label:"Bankroll against net deposits",xs:pts.map(p=>p.d),series:[{vals:pts.map(p=>p.bank)},{cls:"ex",vals:pts.map(p=>p.dep)}],area:true,zeroFloor:true,
+        tip:i=>{ const p=pts[i]; return [serialText(p.d),"Bankroll "+usd0(p.bank),"Put in "+usd0(p.dep),"Betting "+chSigned(p.pl)]; }}); } }
+  // 3. weekly profit
+  { const wk=chWeeks(wagers,from).slice(-16);
+    const c=chCard(box,"Weekly profit","Settled profit for each week, Monday to Sunday in Arizona time"+(chFrame==="all"&&wk.length===16?", last 16 weeks":"")+". Tap a bar to compare it with what CLV said.");
+    if(!wk.length) c.append(el("p","mu","No settled bets"+sinceTxt+" yet."));
+    else { const tot=wk.reduce((t,w)=>t+w.pl,0), up=wk.filter(w=>w.pl>0).length; chLegend(c,[["","Total",chSigned(tot)],[null,"Up weeks",up+" of "+wk.length]]);
+      const h=el("div"); c.append(h); chBars(h,wk); } }
+  // 4. where the edge is
+  { const c=chCard(box,"Where your edge is",null);
+    c.append(chChips(CH_GROUPS,chGroup,k=>{ chGroup=k; store.set("chGroup",k); renderCharts(); }));
+    c.append(chChips([["clv","Avg CLV"],["pl","Profit"]],chMetric,k=>{ chMetric=k; store.set("chMetric",k); renderCharts(); }));
+    c.append(el("p","sub",chMetric==="clv"?"Average CLV, weighted by stake, on settled bets with a closing line, leaving out Hard Rock and theScore. CLV settles fast, so it shows edge long before profit does. Faded rows have fewer than "+CH_FEW+" such bets.":"Settled profit, with ROI on what you staked, leaving out Hard Rock and theScore. Profit takes hundreds of bets to mean much, so read it next to Avg CLV."));
+    const rows=chBreak(wagers,from,chGroup);
+    if(!rows.length) c.append(el("p","mu","No settled bets"+sinceTxt+" yet."));
+    else { const vals=rows.map(r=>chMetric==="clv"?r.clv:r.pl).filter(v=>v!=null), mx=Math.max(...vals.map(Math.abs),chMetric==="clv"?1:10);
+      const list=el("div","chrows");
+      rows.forEach(r=>{ const v=chMetric==="clv"?r.clv:r.pl, row=el("div","chrow"+((chMetric==="clv"?r.nc:r.n)<CH_FEW?" few":""));
+        const tr=el("div","tr"); if(v!=null&&v!==0){ const b=el("div","br"+(v<0?" n":"")), wpc=Math.abs(v)/mx*50; b.style.width=wpc+"%"; if(v<0) b.style.right="50%"; else b.style.left="50%"; tr.append(b); }
+        const vv=el("div","v",chMetric==="clv"?(r.clv==null?"–":chPct(r.clv)):chSigned(r.pl));
+        vv.append(el("small",null,chMetric==="clv"?(r.nc?r.nc+(r.nc===1?" bet":" bets"):"no closes yet"):r.n+(r.n===1?" bet":" bets")+(r.roi!=null?" · "+chPct(r.roi)+" ROI":"")));
+        row.append(el("div","k",r.k),tr,vv); list.append(row); });
+      c.append(list); } }
+}
 function renderStatsView(){
   const box=$("#statsview"); box.textContent="";
   if(statsErr&&!dash){ box.append(el("p","empty",statsErr)); return; }
@@ -1508,6 +1713,7 @@ function renderStatsView(){
   if(bu&&num(bu.value)>0) box.append(el("p","sub","Bonus bets used: "+bu.value+(bc?" on "+bc.value+(bc.value==="1"?" bet":" bets"):"")+". Profit counts only the cash part of a stake you lose, and a win pays only the winnings on the bonus part."));
   { const bb=el("div"); bb.id="bonusview"; box.append(bb); renderBonus(); }
   if(dash.health.length){ const h=el("div","health"); dash.health.forEach(x=>h.append(el("span",x.status&&x.status!=="OK"?"bad":null,x.job+": "+(x.status||"?")+(x.last?" · "+x.last:"")))); box.append(h); }
+  { const cb=el("div"); cb.id="chartsview"; box.append(cb); renderCharts(); }
   const since=edge.since||"?", which=edge.which||"All";
   box.append(el("h2",null,"Your edge"));
   box.append(el("p","sub","Every scan pick graded as a flat 1-unit bet, counting "+which.toLowerCase()+" picks logged since "+since+" (set on your Edge tab). Avg CLV and beat close are the steadiest signs."));
