@@ -92,6 +92,7 @@ details[open]>summary::after{transform:rotate(45deg)}
 .price>span:first-child{color:var(--ink);font-weight:500}
 .ok{color:var(--gdeep);font-weight:600;margin-top:8px}
 .wait{color:var(--gdeep);font-weight:600;margin-top:8px}
+.oppo{margin-top:10px;padding:10px 12px;border-radius:var(--r2);background:var(--pink);color:var(--pinkink);font-size:14px;line-height:1.4}
 .why{display:inline-flex;align-items:center;gap:5px;min-height:36px;padding:0 12px;margin:-6px 0;border-radius:999px;border:1px solid color-mix(in srgb,var(--gdeep) 40%,var(--line));background:var(--tint);color:var(--ink);font:500 14px var(--f)}
 .why b{font-size:18px;color:var(--gdeep)}.why::after{content:"ⓘ";font-size:13px;color:var(--mute)}
 .why[aria-expanded=true]{border-color:var(--gdeep)}
@@ -509,6 +510,75 @@ function isDup(wagers, o){
   const n=s=>String(s||"").trim().toLowerCase();
   return wagers.some(w=>n(w.matchup)===n(o.matchup)&&n(w.sel)===n(o.sel)&&n(w.book)===n(o.book)&&n(w.market)===n(o.market)&&(w.result===""||w.result==="Pending"));
 }
+// ---- other side of an open bet (Dec 22, Kyle: warn on a pick on the opposite side, only while my bet on that game is still open) ----
+// Open = on Wagers with Result blank or Pending (graded, cashed out or settled bets don't count), or a bet saved on this phone waiting for signal.
+// Opposite = same game, the other team (moneyline or spread, either way round), a draw vs a team on soccer moneylines, or Over vs Under.
+function oppNorm(s){ return String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim(); }
+function oppTeams(matchup){ const t=String(matchup||"").split(/\s+(?:@|vs\.?|v\.?)\s+/i).map(oppNorm); return t.length===2&&t[0]&&t[1]?t:null; }
+function oppSame(a,b){ return a===b||(a.length>=4&&b.length>=4&&(a.includes(b)||b.includes(a))); }
+// which team of the game a selection is on: 0, 1, "D" for a draw, or null when it can't be told
+function oppSide(sel, teams){
+  const s=oppNorm(sel); if(!s) return null; if(s==="draw"||s==="tie") return "D";
+  if(s===teams[0]) return 0; if(s===teams[1]) return 1;
+  const h=[0,1].filter(i=>oppSame(s,teams[i])); return h.length===1?h[0]:null;
+}
+function oppGame(pt, wt){ return !!wt&&((oppSame(wt[0],pt[0])&&oppSame(wt[1],pt[1]))||(oppSame(wt[0],pt[1])&&oppSame(wt[1],pt[0]))); }
+function oppSpreadLine(sel, line){ const n=num(line); if(n!=null&&n!==0) return n; const m=String(sel||"").match(/([+-]?\d+(?:\.\d+)?)$/); return m?Number(m[1]):(n==null?0:n); }
+// whole-number results where both bets win (or both lose); a range written out in plain words, "" when there's none
+function oppRange(ks){ ks=ks.slice().sort((a,b)=>a-b); return ks.length===1?"exactly "+ks[0]:ks[0]+" to "+ks[ks.length-1]; }
+function oppNote(o, pk, teams, soccer){
+  const lo=-60, hi=60, win=[], lose=[];
+  if(o.market==="Total"){
+    const ov=o.side==="over"?o.line:pk.line, un=o.side==="over"?pk.line:o.line;
+    for(let t=0;t<=400;t++){ if(t>ov&&t<un) win.push(t); if(t<ov&&t>un) lose.push(t); }
+    const txt=s=>s.length===1?"the total is exactly "+s[0]:"the total is "+s[0]+" to "+s[s.length-1];
+    if(win.length&&win.length<=40) return "Both win only if "+txt(win)+".";
+    if(lose.length&&lose.length<=40) return "Both lose if "+txt(lose)+".";
+    return "";
+  }
+  if(soccer||o.side==="D"||pk.side==="D") return "";
+  // m = the open bet's team score minus the pick's team score; 1 win, 0 push, -1 loss (no ties outside soccer)
+  const ores=m=>o.market==="Moneyline"?(m>0?1:-1):Math.sign(m+o.line), pres=m=>pk.market==="Moneyline"?(m<0?1:-1):Math.sign(-m+pk.line);
+  for(let m=lo;m<=hi;m++){ if(m===0) continue; const a=ores(m), b=pres(m); if(a===1&&b===1) win.push(m); if(a===-1&&b===-1) lose.push(m); }
+  const say=s=>{ const p=s.filter(m=>m<0).map(m=>-m), w=s.filter(m=>m>0), out=[];
+    if(p.length) out.push(pk.name+" wins by "+oppRange(p)); if(w.length) out.push(o.name+" wins by "+oppRange(w)); return out.join(" or "); };
+  if(win.length&&win.length<=40) return "Both win only if "+say(win)+".";
+  if(lose.length&&lose.length<=40) return "Both lose if "+say(lose)+".";
+  return "";
+}
+// open bets on the other side of a pick: [{w (Wagers-shaped), queued, text, note}]
+function oppositeOpen(p, wagers, queue){
+  const pt=oppTeams(p.matchup); if(!pt) return [];
+  const pm=p.market, ps=pm==="Total"?oppNorm(cleanSel(p.sel,pm)):oppSide(cleanSel(p.sel,pm),pt); if(ps==null||ps==="") return [];
+  const raw=pickMatchupNames(p.matchup), soccer=TG_SOCCER.includes(String(p.sport||"").toLowerCase())||/soccer/i.test(String(p.sport||""));
+  const open=(wagers||[]).filter(w=>w.result===""||w.result==="Pending").map(w=>({w,queued:false}));
+  (queue||[]).filter(x=>x.kind==="bet").forEach(x=>{ const r=(((x.tx||{}).writes||[])[0]||{}).values; const v=r&&r[0]; if(!v||v.length<12) return;
+    open.push({w:{book:v[2],sport:v[3],matchup:v[4],sel:v[5],market:v[6],line:v[7],odds:num(v[8]),stake:num(v[9]),result:"Pending",start:null},queued:true}); });
+  const out=[];
+  open.forEach(({w,queued})=>{
+    const wt=oppTeams(w.matchup); if(!oppGame(pt,wt)) return;
+    if(w.start&&p.startMs&&Math.abs(serialToMs(w.start)-p.startMs)>12*3600e3) return;   // same teams, another day
+    const wm=String(w.market||"").trim(), wsel=cleanSel(w.sel,wm);
+    let opp=false, o=null, pk=null;
+    if(pm==="Total"&&wm==="Total"){
+      const ws=oppNorm(wsel); if(!/^(over|under)$/.test(ws)||!/^(over|under)$/.test(ps)||ws===ps) return;
+      opp=true; o={market:"Total",side:ws,line:num(w.line)}; pk={market:"Total",side:ps,line:ownLine(p)};
+      if(o.line==null||pk.line==null) o=null;
+    } else if(pm!=="Total"&&wm!=="Total"){
+      const wsd=oppSide(wsel,pt); if(wsd==null||wsd===ps) return;
+      if((wsd==="D"||ps==="D")&&(pm!=="Moneyline"||wm!=="Moneyline")) return;   // a draw only clashes with a moneyline
+      opp=true;
+      o={market:wm,side:wsd,line:wm==="Spread"?oppSpreadLine(w.sel,w.line):null,name:wsd==="D"?"Draw":raw[wsd]};
+      pk={market:pm,side:ps,line:pm==="Spread"?ownLine(p):null,name:ps==="D"?"Draw":raw[ps]};
+    }
+    if(!opp) return;
+    const ln=wm==="Spread"?" "+(o&&o.line!=null?(o.line>0?"+":"")+o.line:String(w.line||"")):wm==="Total"?" "+(w.line||""):"";
+    const text=String(wsel)+ln+(wm==="Moneyline"?" moneyline":"")+" "+(w.odds!=null?amer(w.odds)+" ":"")+"at "+w.book+(w.stake?", "+m2(w.stake):"");
+    out.push({w,queued,text,note:o?oppNote(o,pk,pt,soccer):""});
+  });
+  return out;
+}
+function pickMatchupNames(matchup){ const t=String(matchup||"").split(/\s+(?:@|vs\.?|v\.?)\s+/i).map(s=>s.trim()); return t.length===2?t:[matchup,matchup]; }
 function payout(odds, stake){ if(!odds||!stake) return 0; return odds>0?stake*odds/100:stake*100/Math.abs(odds); }
 // ---- live price check: one game, one market, about 1 Odds API credit (PriceCheck.gs in the sheet holds the key) ----
 const ODDS_KEY = {nhl:"icehockey_nhl",nfl:"americanfootball_nfl",ncaaf:"americanfootball_ncaaf",ncaab:"basketball_ncaab",nba:"basketball_nba",ahl:"icehockey_ahl",euroleague:"basketball_euroleague",
@@ -1120,6 +1190,8 @@ function pickCard(p){
   else if(p.book2&&p.price2!=null) pr.append(el("span",null,"2nd: "+p.book2+" "+amer(p.price2)));
   c.append(pr);
   if(sw&&stakeOpen[key]) c.append(stakeNote(sw));
+  oppositeOpen(p,wagers,queue).forEach(x=>{ const d=el("div","oppo"); d.setAttribute("role","note");   // the other side of a bet you still have open
+    d.append(el("b",null,"Opposite your open bet. "),"You have "+x.text+" open"+(x.queued?" (saved on this phone, waiting for signal)":"")+", and this pick is on the other side."+(x.note?" "+x.note:"")); c.append(d); });
   const qb=qFor(queue,"bet",key), qs=qFor(queue,"skip",skipKey(p.event,p.market,p.sel));
   if(qb.length) c.append(el("div","wait",(qb.length===1?"A bet":qb.length+" bets")+" on this pick saved on this phone, waiting for signal to go to Wagers."));
   if(qs.length) c.append(el("div","wait","Your "+(qs[0].tx.writes[0].values[0][1]==="Line moved"?"line moved":"skip")+" mark is waiting for signal."));
