@@ -571,13 +571,13 @@ function liveCheck(p, data, nowMs){
   // a line as you'd bet it: your side's spread number, or Over/Under and the total
   const lineTxt=L=>L==null?"":p.market==="Spread"?((side==="home"?L:-L)>0?"+":"")+(side==="home"?L:-L):(side==="over"?"Over ":"Under ")+L;
   const out={fair, fair2, sharp2:sharp2?sharp2.title:"", pinUpd:pin&&pin.upd, pinMissing:!pin, pinLine:pinLines.length?lineTxt(pinLines[0]):null,
-    walk:fair!=null?walkAway(fair):null, rem:data.r, cost:data.l, at:nowMs, books:[]};
+    walk:fair!=null?walkAway(fair):null, rem:data.r, cost:data.l, at:nowMs, books:[], pinBk:pin||null, side, h:data.h, a:data.a};
   [[p.book,p.price],[p.book2,p.price2]].forEach(([title,was])=>{ if(!title||was==null) return;
     const bk=bks[String(title).toLowerCase()], dec=livePrice(bk,p.market,line,side,data.h,data.a);
     const lines=dec?[]:liveLines(bk,p.market,line,side);
     const now=dec?decToAmer(dec):null, edge=dec&&fair!=null?Math.round((fair*dec-1)*1000)/10:null;
     out.books.push({book:title, was, now, dec, edge, edge2:dec&&out.fair2!=null?Math.round((out.fair2*dec-1)*1000)/10:null,
-      upd:bk&&bk.upd, posted:!!bk, newLine:lines.length?lineTxt(lines[0]):null,
+      upd:bk&&bk.upd, posted:!!bk, newLine:lines.length?lineTxt(lines[0]):null, newOwn:lines.length?(p.market==="Spread"&&side!=="home"?-lines[0]:lines[0]):null,
       newPrice:lines.length?decToAmer(livePrice(bk,p.market,lines[0],side,data.h,data.a)):null,
       verdict:!dec?"none":edge==null?"nofair":edge>=1.5?"good":edge>=1?"thin":"gone"});
   });
@@ -599,6 +599,29 @@ function priceRecheck(price, fair, bank, cap){
   if(!(fair>0&&fair<1)||price==null||!isFinite(price)||Math.abs(price)<100) return null;
   const edge=Math.round((fair*toDec(price)-1)*10000)/100, verdict=edge>=1.5?"good":edge>=1?"thin":"gone";
   return {price, fair, edge, verdict, stake:verdict==="gone"?null:suggestedStake(price,edge,bank,cap), walk:walkAway(fair), fairUS:decToAmer(1/fair)};
+}
+// ---- the pick at another line: a spread or total you got at a different number than the scan's ----
+// "Marist Red Foxes +30.5" / "Over 218.5": the bet as you'd say it at line t (your own side's number)
+function lineAt(p, t){ if(p.market==="Moneyline"||t==null) return ""; return p.market==="Spread"?(t>0?"+":"")+t:cleanSel(p.sel,"Total")+" "+t; }
+function sameLine(a,b){ return a!=null&&b!=null&&Math.abs(Number(a)-Number(b))<1e-6; }
+// Pinnacle no-vig chance at your line t, from a live Check price answer (Pinnacle's quotes in it) or the Pinnacle_Lines rows; newest wins.
+// null when Pinnacle doesn't quote that exact line in either: an old line's fair price is never used for a new line.
+function fairAtLine(p, t, live, rows){
+  const got=[];
+  if(live&&!live.err&&live.pinBk&&(p.market==="Spread"||p.market==="Total")){
+    const hl=p.market==="Spread"?(live.side==="home"?t:-t):t, f=liveFair(live.pinBk,p.market,hl,live.side,live.h,live.a);
+    if(f!=null) got.push({fair:f, src:"live", at:live.at}); }
+  const name=cleanSel(p.sel,p.market).toLowerCase();
+  (rows||[]).forEach(r=>{ if(r.matchup!==p.matchup||r.market!==p.market) return;
+    const m=String(r.sel).trim().match(/^(.*?)\s+([+-]?\d+(?:\.\d+)?)$/); if(!m||m[1].trim().toLowerCase()!==name||!sameLine(m[2],t)) return;
+    got.push({fair:r.fair, src:"lines", at:parseLogged(r.updated)||0}); });
+  got.sort((x,y)=>(y.at||0)-(x.at||0)); return got[0]||null;
+}
+// the line Pinnacle quotes now for your side, if known (live answer first, then Pinnacle_Lines)
+function pinLineNow(p, live, rows){
+  if(live&&!live.err){ if(live.fair!=null) return lineAt(p,ownLine(p)); if(live.pinLine) return live.pinLine; }
+  const name=cleanSel(p.sel,p.market).toLowerCase(), r=(rows||[]).find(x=>x.matchup===p.matchup&&x.market===p.market&&String(x.sel).toLowerCase().startsWith(name+" "));
+  if(!r) return null; const m=String(r.sel).match(/([+-]?\d+(?:\.\d+)?)$/); return m?(p.market==="Spread"?String(r.sel).slice(-m[1].length):r.sel):null;
 }
 // cents between two prices (-110 and +110 are 20 cents apart); a typed price far from every price seen for this side may be the wrong side
 function centsOf(a){ return a>0?a-100:a+100; }
@@ -813,7 +836,7 @@ function bonusBalances(credits, wagers, today){
   }).sort((a,b)=>b.left-a.left||a.book.localeCompare(b.book));
 }
 function serialText(s){ const d=new Date((s-25569)*86400e3); return (d.getUTCMonth()+1)+"/"+d.getUTCDate(); }
-if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
+if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,lineAt,sameLine,fairAtLine,pinLineNow,liveCheck,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
 
 </script>
 <script>
@@ -1120,19 +1143,37 @@ function liveFill(form,p,key,labelRe){
   const r=liveRes[key]; if(!r||!r.books) return;
   const lab=[...form.querySelectorAll("label")].find(l=>labelRe.test(l.textContent)), input=lab&&lab.querySelector("input"), sel=form.querySelector("select");
   if(!input) return;
+  const lnLab=[...form.querySelectorAll("label")].find(l=>/^Line/.test(l.textContent)&&!l.classList.contains("hidden")), lnIn=lnLab&&lnLab.querySelector("input");
   const set=()=>{ const title=sel&&(sel.value==="2"?p.book2:sel.value==="1"?p.book:sel.value)||p.book, b=r.books.find(x=>x.book===title);
-    if(b&&b.now!=null){ input.value=String(b.now); input.dispatchEvent(new Event("input",{bubbles:true})); } };
+    if(b&&b.now!=null){ if(lnIn&&!sameLine(lnIn.value,ownLine(p))){ lnIn.value=String(ownLine(p)); } input.value=String(b.now); input.dispatchEvent(new Event("input",{bubbles:true})); }
+    else if(b&&b.newOwn!=null&&b.newPrice!=null&&lnIn){ lnIn.value=String(b.newOwn); input.value=String(b.newPrice); input.dispatchEvent(new Event("input",{bubbles:true})); } };
   if(!form.dataset.keep) set(); if(sel) sel.addEventListener("change",set);
 }
 // ---- Recheck: the edge, bet size and walk-away at the price you type, against Pinnacle's no-vig price (your latest Check price, else the scan's) ----
 function pickFair(p,key){ const r=liveRes[key]; if(r&&!r.err&&r.fair!=null) return {fair:r.fair,src:"live",at:r.at}; return p.fair>0&&p.fair<1?{fair:p.fair,src:"scan"}:null; }
 function seenPrices(p,key){ const r=liveRes[key], out=[p.price,p.price2]; if(r&&!r.err&&r.books) r.books.forEach(b=>{ if(b.now!=null) out.push(b.now); }); return out; }
-function showRecheck(box,p,key,typed,book){
+// Pinnacle_Lines for the recheck when you type a different line: read when a form opens, again if older than 3 minutes (no Odds API credits)
+let plAt=0, plBusy=false; const plWait=[];
+async function pinLinesFresh(cb){
+  if(cb) plWait.push(cb);
+  if(plBusy||!mcp||(boostPinRows&&Date.now()-plAt<180e3)){ if(!plBusy){ plWait.splice(0).forEach(f=>{ try{ f(); }catch(e){} }); } return; }
+  plBusy=true; try{ boostPinRows=boostPinParse(await get("Pinnacle_Lines!A2:K1500")); plAt=Date.now(); }catch(e){}
+  plBusy=false; plWait.splice(0).forEach(f=>{ try{ f(); }catch(e){} });
+}
+function showRecheck(box,p,key,typed,book,typedLine){
   box.replaceChildren(); const v=num(typed);
   if(v==null||Math.abs(v)<100){ box.classList.add("hidden"); return null; } box.classList.remove("hidden");
-  const f=pickFair(p,key);
+  const t=p.market==="Moneyline"?null:num(typedLine), moved=t!=null&&!sameLine(t,ownLine(p)), at=" at "+(moved?lineAt(p,t)+" ":"")+amer(v)+(book?" "+book:"");
+  let f=pickFair(p,key);
+  if(moved){
+    f=fairAtLine(p,t,liveRes[key],boostPinRows);
+    if(!f){ const now=pinLineNow(p,liveRes[key],boostPinRows);
+      box.append(el("div","lvv thin","Can't judge"+at+": Pinnacle isn't quoting "+lineAt(p,t)+(now?" (its line is "+now+")":"")+", so there's no fair price to compare it to."));
+      box.append(el("div","mu","The "+(p.edge!=null?"+"+p.edge.toFixed(1)+"% ":"")+"edge on the card is for "+lineAt(p,ownLine(p))+" only. "+(liveArgs(p)?"Check price looks at Pinnacle again; if it has moved to "+lineAt(p,t)+", this box will judge it.":"")));
+      return null; }
+  }
   if(!f){ box.append(el("div","mu","The scan has no Pinnacle fair price for this pick, so the edge at "+amer(v)+" can't be worked out.")); return null; }
-  const rc=priceRecheck(v,f.fair,bankroll,maxBet), at=" at "+amer(v)+(book?" "+book:""), e=(rc.edge>0?"+":"")+rc.edge.toFixed(1)+"%";
+  const rc=priceRecheck(v,f.fair,bankroll,maxBet), e=(rc.edge>0?"+":"")+rc.edge.toFixed(1)+"%"; rc.line=moved?t:null;
   box.append(el("div","lvv "+rc.verdict, rc.verdict==="good"?"Still a bet"+at+": "+e+" edge."
     : rc.verdict==="thin"?"Thin"+at+": "+e+" edge, under 1.5% but above your 1% walk-away."
     : "Not a bet anymore"+at+": "+e+" edge, below your 1% walk-away."));
@@ -1140,7 +1181,7 @@ function showRecheck(box,p,key,typed,book){
   if(rc.stake!=null) ln.append("Bet ",el("b",null,"$"+rc.stake)); else ln.append(rc.verdict==="gone"?"Don't bet it at this price":"No bet size (the Dashboard bankroll didn't load)");
   if(rc.walk!=null) ln.append(" · bet down to ",el("b",null,amer(rc.walk)));
   box.append(ln);
-  box.append(el("div","mu","Against Pinnacle's no-vig "+amer(rc.fairUS)+(f.src==="live"?" from your price check at "+azText(f.at):" from the scan")+". Bet size is half Kelly on your bankroll, max $"+maxBet+"."));
+  box.append(el("div","mu","Against Pinnacle's no-vig "+amer(rc.fairUS)+(moved?" at "+lineAt(p,t):"")+(f.src==="live"?" from your price check at "+azText(f.at):f.src==="lines"?" from the "+(f.at?azText(f.at)+" ":"")+"scan's Pinnacle lines":" from the scan")+". Bet size is half Kelly on your bankroll, max $"+maxBet+"."));
   const off=sideOff(v,seenPrices(p,key));
   if(off!=null) box.append(el("div","lvv thin",amer(v)+" is far from the "+amer(off)+" seen for "+p.sel+". Check you picked the right side."));
   return rc;
@@ -1150,12 +1191,13 @@ function movedForm(p){
   [[p.book,p.book+" (scan "+amer(p.price)+")"]].concat(has2?[[p.book2,p.book2+" (scan "+amer(p.price2)+")"]]:[]).forEach(([v,t])=>{const o=el("option",null,t);o.value=v;bookSel.append(o);});
   const lb=el("label","full","Book"); lb.append(bookSel);
   const price=inp("Price you see now","","decimal",true), msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Save"), cancel=el("button","btn alt","Cancel");
+  const lineL=inp("Line",String(ownLine(p)??0),"decimal",true); if(p.market==="Moneyline") lineL.classList.add("hidden"); const lin=lineL.querySelector("input");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{skipForm=null;renderPicks();};
   const key=pickKey(p), pin=price.querySelector("input"), rbox=el("div","live full hidden"), lg=el("button","btn alt hidden"); lg.type="button";
-  const recalc=()=>{ const rc=showRecheck(rbox,p,key,pin.value,bookSel.value), ok=!!rc&&rc.verdict!=="gone"; lg.classList.toggle("hidden",!ok); if(ok) lg.textContent="Log it at "+amer(rc.price); };
-  pin.addEventListener("input",recalc); bookSel.addEventListener("change",recalc);
-  lg.onclick=()=>{ logPrefill={key, which:has2&&bookSel.value===p.book2&&p.book2!==p.book?"2":"1", price:num(pin.value)}; openForm=key; skipForm=null; renderPicks(); };
-  row.append(save,lg,cancel); f.append(lb,price,rbox,row,msg);
+  const recalc=()=>{ const rc=showRecheck(rbox,p,key,pin.value,bookSel.value,lin.value), ok=!!rc&&rc.verdict!=="gone"; lg.classList.toggle("hidden",!ok); if(ok) lg.textContent="Log it at "+(rc.line!=null?lineAt(p,rc.line)+" ":"")+amer(rc.price); };
+  pin.addEventListener("input",recalc); lin.addEventListener("input",()=>{ recalc(); if(!sameLine(lin.value,ownLine(p))) pinLinesFresh(recalc); }); bookSel.addEventListener("change",recalc);
+  lg.onclick=()=>{ logPrefill={key, which:has2&&bookSel.value===p.book2&&p.book2!==p.book?"2":"1", price:num(pin.value), line:p.market==="Moneyline"?null:num(lin.value)}; openForm=key; skipForm=null; renderPicks(); };
+  row.append(save,lg,cancel); f.append(lb,price,lineL,rbox,row,msg); if(p.market!=="Moneyline") pinLinesFresh(recalc);
   f.onsubmit=ev=>{ ev.preventDefault(); const v=Number(price.querySelector("input").value);
     if(!isFinite(v)||Math.abs(v)<100){ msg.textContent="Enter the price like -150 or +120."; return; }
     markSkip(p,"Line moved",bookSel.value,v,msg,row); };
@@ -1197,11 +1239,13 @@ function logForm(p){
   // the box under the odds redoes edge, bet size and walk-away as you type; the stake follows it until you type your own
   const key=pickKey(p), oin=odds.querySelector("input"), sin=stake.querySelector("input"), rbox=el("div","live full hidden"); let stakeTouched=false;
   sin.addEventListener("input",()=>{ stakeTouched=true; });
-  const recalc=()=>{ const rc=showRecheck(rbox,p,key,oin.value,bookSel.value==="2"?p.book2:p.book); if(rc&&rc.stake!=null&&!stakeTouched) sin.value=String(rc.stake); };
-  oin.addEventListener("input",recalc);
+  const lin=line.querySelector("input");
+  const recalc=()=>{ const rc=showRecheck(rbox,p,key,oin.value,bookSel.value==="2"?p.book2:p.book,lin.value); if(rc&&rc.stake!=null&&!stakeTouched) sin.value=String(rc.stake); };
+  oin.addEventListener("input",recalc); lin.addEventListener("input",()=>{ recalc(); if(!sameLine(lin.value,ownLine(p))) pinLinesFresh(recalc); });
+  if(p.market!=="Moneyline") pinLinesFresh(recalc);
   bookSel.onchange=()=>{ const two=bookSel.value==="2"; oin.value=String(two?p.price2:p.price); recalc(); };
   const pre=logPrefill&&logPrefill.key===key?logPrefill:null;
-  if(pre){ if(pre.which==="2"&&has2) bookSel.value="2"; if(pre.price!=null) oin.value=String(pre.price); f.dataset.keep="1"; bhint(); }
+  if(pre){ if(pre.which==="2"&&has2) bookSel.value="2"; if(pre.price!=null) oin.value=String(pre.price); if(pre.line!=null) lin.value=String(pre.line); f.dataset.keep="1"; bhint(); }
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Log to Wagers"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{openForm=null;logPrefill=null;renderPicks();};
   row.append(save,cancel);
