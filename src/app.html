@@ -909,6 +909,15 @@ function cfTotals(entries){
   const r2=n=>Math.round(n*100)/100;
   return {books:Object.values(by).map(x=>({...x,dep:r2(x.dep),wd:r2(x.wd),net:r2(x.dep-x.wd)})), dep:r2(t.dep), wd:r2(t.wd), net:r2(t.dep-t.wd)};
 }
+// "Your log" filters (Dec 22, Kyle asked): book (bookKey or "all"), type ("Deposit", "Withdrawal" or "all"), time frame (a History FRAMES key or "all").
+// The time frame goes by each line's own date, Arizona days, the same ranges as History. Display only: nothing here touches the sheet.
+const CF_TYPES=[["all","Both"],["Deposit","Deposits"],["Withdrawal","Withdrawals"]];
+function cfFilter(entries, book, type, frame, nowMs){
+  const r=frame&&frame!=="all"?frameRange(frame,nowMs):null;
+  return (entries||[]).filter(e=>(!book||book==="all"||bookKey(e.book)===book)&&(!type||type==="all"||e.type===type)&&(!r||(e.day!=null&&e.day>=r.from&&e.day<=r.to)));
+}
+// each book in the log once, by name
+function cfBookList(entries){ const g={}; (entries||[]).forEach(e=>{ const k=bookKey(e.book); if(!g[k]) g[k]=cfBook(e.book); }); return Object.keys(g).map(k=>({key:k,name:g[k]})).sort((a,b)=>a.name.localeCompare(b.name)); }
 
 // ---- saving one whole change ("tx"): your EdgeHound script (version 2) does it in one locked step; anywhere else the same steps run one by one ----
 // {r} is the next empty row (append), {rEnd} the last of several new rows, {f} the row that find matched
@@ -2061,6 +2070,7 @@ function renderBonus(){
 // type, and the page doesn't refresh itself while the draft is open. Save writes every line in one go, then reloads once.
 const CF_TAB="'Bankroll & Cashflow'", CF_MAX_ROW=1000;
 let cf=null, cfErr="", cfBusy=false, cfMsg=null, cfDel=null, cfAll=false, cfDraft=store.get("cfDraft",null);
+let cfFBook=store.get("cfFBook","all"), cfFType=store.get("cfFType","all"), cfFrame=store.get("cfFrame","all");   // Your log filters, kept on this phone
 function cfKeep(){ store.set("cfDraft",cfDraft); }
 function cfHold(){ return cfBusy||(cfDraft&&cfDraft.lines.length&&!$("#v-money").classList.contains("hidden")); }
 function cfStart(fromPlan){
@@ -2175,14 +2185,27 @@ function renderMoney(){
   // the log
   if(cfErr&&!cf){ box.append(el("p","empty",cfErr)); return; }
   if(!cf){ box.append(el("p","empty","Loading your log…")); return; }
-  const t=cfTotals(cf.entries), big=el("div","big"), tile=(v,l)=>{ const x=el("div"); x.append(el("b",null,v),el("small",null,l)); big.append(x); };
+  const bl=cfBookList(cf.entries), bk=cfFBook==="all"||bl.some(b=>b.key===cfFBook)?cfFBook:"all", ty=CF_TYPES.some(x=>x[0]===cfFType)?cfFType:"all", fr=cfFrame==="all"||FRAMES.some(x=>x[0]===cfFrame)?cfFrame:"all";
+  const shown=cfFilter(cf.entries,bk,ty,fr,Date.now()), filtered=bk!=="all"||ty!=="all"||fr!=="all";
+  const all=cfTotals(cf.entries), t=cfTotals(shown), big=el("div","big"), tile=(v,l)=>{ const x=el("div"); x.append(el("b",null,v),el("small",null,l)); big.append(x); };
   tile(usd0(t.dep),"Put in"); tile(usd0(t.wd),"Taken out"); tile(usd0(t.net),"Net put in"); fitTiles(big);
-  box.append(el("h2",null,"Your log")); box.append(big);
+  box.append(el("h2",null,"Your log"));
+  const fl=el("div","filters"), pick=(id,lbl,opts,cur,set,cls)=>{ const l=el("label",cls||null,lbl), s=el("select"); s.id=id;
+    opts.forEach(([v,x])=>{ const o=el("option",null,x); o.value=v; s.append(o); }); s.value=cur;
+    s.onchange=()=>{ set(s.value); cfAll=false; cfDel=null; renderMoney(); const n=$("#"+id); if(n) n.focus(); }; l.append(s); return l; };
+  fl.append(pick("cf-f-book","Sportsbook",[["all","All books"]].concat(bl.map(b=>[b.key,b.name])),bk,v=>{ cfFBook=v; store.set("cfFBook",v); }),
+    pick("cf-f-type","Deposits or withdrawals",CF_TYPES,ty,v=>{ cfFType=v; store.set("cfFType",v); }),
+    pick("cf-f-frame","Time frame",[["all","All time"]].concat(FRAMES),fr,v=>{ cfFrame=v; store.set("cfFrame",v); },"full"));
+  box.append(fl, big);
+  if(filtered){ const r=el("div","row"), clr=el("button","chip","Clear filters"); clr.type="button"; clr.style.marginTop="-6px";
+    clr.onclick=()=>{ cfFBook="all"; cfFType="all"; cfFrame="all"; store.set("cfFBook","all"); store.set("cfFType","all"); store.set("cfFrame","all"); cfAll=false; cfDel=null; renderMoney(); };
+    box.append(el("p","sub",shown.length+" of "+cf.entries.length+(cf.entries.length===1?" entry matches":" entries match")+" these filters, and the three totals above count only those."+(fr!=="all"?" The time frame goes by the date on each line.":"")));
+    r.append(clr); r.style.margin="0 0 12px"; box.append(r); }
   const cashNow=dash?(dash.books||[]).reduce((s,b)=>s+(num(b.bal)||0),0):null, openNow=dash?(dash.moves||[]).reduce((s,m)=>s+(num(m.open)||0),0):0;
-  if(cashNow!=null){ const res=Math.round((cashNow+openNow-t.net)*100)/100;
-    box.append(el("p","sub","Your books hold "+usd(cashNow)+(openNow?" plus "+usd(openNow)+" in open bets":"")+", so you're "+(res>=0?"up ":"down ")+usd(Math.abs(res))+" on the "+usd(t.net)+" you've put in.")); }
-  const list=cf.entries.slice().reverse(), show=cfAll?list:list.slice(0,15);
-  if(!list.length) box.append(el("p","empty","No deposits or withdrawals logged yet."));
+  if(cashNow!=null){ const res=Math.round((cashNow+openNow-all.net)*100)/100;
+    box.append(el("p","sub",(filtered?"Overall, all books and all time: your books hold ":"Your books hold ")+usd(cashNow)+(openNow?" plus "+usd(openNow)+" in open bets":"")+", so you're "+(res>=0?"up ":"down ")+usd(Math.abs(res))+" on the "+usd(all.net)+" you've put in.")); }
+  const list=shown.slice().reverse(), show=cfAll?list:list.slice(0,15);
+  if(!list.length) box.append(el("p","empty",cf.entries.length?"Nothing in your log matches these filters.":"No deposits or withdrawals logged yet."));
   show.forEach(e=>{ const c=el("div","card"), tp=el("div","top"); tp.append(el("span","tag",e.type==="Deposit"?"Put in":"Taken out"), el("span",null,e.date));
     const s=el("div","sel",(e.type==="Deposit"?"+":"-")+usd(e.amt)); s.classList.add(e.type==="Deposit"?"pos":"neg");
     const row=el("div","row"), rm=el("button","btn alt",cfDel===e.row?"Tap again to remove":"Remove"); rm.type="button"; rm.disabled=cfBusy;
@@ -2190,9 +2213,9 @@ function renderMoney(){
     row.append(rm); if(cfDel===e.row){ const no=el("button","btn alt","Keep it"); no.type="button"; no.onclick=()=>{ cfDel=null; renderMoney(); }; row.append(no); }
     c.append(tp,s,el("div","mu",e.book),row); box.append(c); });
   if(list.length>15&&!cfAll){ const more=el("button","btn alt","Show all "+list.length); more.type="button"; more.onclick=()=>{ cfAll=true; renderMoney(); }; box.append(more); }
-  if(t.books.length){ const dt=el("details"); dt.append(el("summary",null,"By book"));
+  if(all.books.length){ const dt=el("details"); dt.append(el("summary",null,filtered?"By book (all time, not filtered)":"By book"));
     const bal={}, opn={}; if(dash){ (dash.books||[]).forEach(b=>{ bal[bookKey(b.book)]=num(b.bal); }); (dash.moves||[]).forEach(m=>{ opn[bookKey(m.book)]=num(m.open)||0; }); }
-    const rows=t.books.sort((a,b)=>b.net-a.net).map(b=>{ const res=bal[b.key]!=null?Math.round((bal[b.key]+(opn[b.key]||0)-b.net)*100)/100:null;
+    const rows=all.books.sort((a,b)=>b.net-a.net).map(b=>{ const res=bal[b.key]!=null?Math.round((bal[b.key]+(opn[b.key]||0)-b.net)*100)/100:null;
       return {book:b.book, dep:usd0(b.dep), wd:usd0(b.wd), net:usd0(b.net), res:res==null?"":(res>0?"+":"")+usd(res).replace(".00","")}; });
     dt.append(el("p","sub","Up or down is the book's cash now plus open bets, minus what you've put in there."));
     dt.append(tableOf(rows,[["Book","book"],["In","dep"],["Out","wd"],["Net in","net"],["Up/down","res",1]])); box.append(dt); }
