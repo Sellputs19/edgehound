@@ -10,6 +10,10 @@
  * - Version 2 (Dec 21 2026): it can also save one whole change (a bet, a settle, a cash out, a skip,
  *   a batch of transfers) in one step, under a lock, so your phone and tablet can't write over each other.
  *   Each change carries an id, so a change sent twice (for example after a lost answer) is only saved once.
+ * - Version 3 (Dec 23 2026): it can start one sharp scan on GitHub (the same manual start the cron-job.org timers use)
+ *   and report how that run is going. It needs a GitHub token in Script Properties (EH_GITHUB_TOKEN) that can only
+ *   start and read Actions runs on Sellputs19/betting-models. The token never leaves this script.
+ *   It won't start a scan while another scan is running, or within 10 minutes of the last one it started.
  *
  * Setup: see README.md in the EdgeHound repo.
  */
@@ -34,7 +38,87 @@ function edgehoundNewKey() {
   edgehoundSetup();
 }
 
-const EH_VERSION = 2;
+const EH_VERSION = 3;
+
+// ---- Run a scan now (version 3) ----
+const EH_REPO = 'Sellputs19/betting-models';
+const EH_SCAN_WORKFLOW = 'scan.yml';
+const EH_SCAN_COOLDOWN_MS = 10 * 60 * 1000;
+
+/** Run once after you add EH_GITHUB_TOKEN under Project Settings > Script Properties: checks the token can reach the scan. */
+function edgehoundCheckGitHub() {
+  const r = gh_('get', '/repos/' + EH_REPO + '/actions/workflows/' + EH_SCAN_WORKFLOW);
+  if (r.code === 200) console.log('GitHub token works. EdgeHound can start: ' + (r.json && r.json.name));
+  else console.log('That did not work: ' + ghErr_(r));
+}
+
+function gh_(method, path, payload) {
+  const token = PropertiesService.getScriptProperties().getProperty('EH_GITHUB_TOKEN');
+  if (!token) return { code: 0 };
+  const opt = {
+    method: method, muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + token.trim(), Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }
+  };
+  if (payload) { opt.contentType = 'application/json'; opt.payload = JSON.stringify(payload); }
+  let res;
+  try { res = UrlFetchApp.fetch('https://api.github.com' + path, opt); }
+  catch (err) { return { code: -1 }; }
+  let json = null;
+  try { json = JSON.parse(res.getContentText() || 'null'); } catch (err) { json = null; }
+  return { code: res.getResponseCode(), json: json };
+}
+
+function ghErr_(r) {
+  if (r.code === 0) return "your script has no GitHub token yet (EH_GITHUB_TOKEN in Script Properties).";
+  if (r.code === -1) return "GitHub didn't answer. Try again in a minute.";
+  if (r.code === 401) return 'GitHub turned the token down. It may have expired: make a new one and replace EH_GITHUB_TOKEN.';
+  if (r.code === 403 || r.code === 404) return 'the GitHub token can\'t start runs on betting-models. It needs Actions: Read and write on that repository.';
+  return 'GitHub answered ' + r.code + '.';
+}
+
+function runSum_(run) {
+  return run ? { id: run.id, status: run.status, conclusion: run.conclusion || '', created: run.created_at, updated: run.updated_at } : null;
+}
+
+function scanRuns_() {
+  const r = gh_('get', '/repos/' + EH_REPO + '/actions/workflows/' + EH_SCAN_WORKFLOW + '/runs?per_page=10');
+  if (r.code !== 200) return { error: ghErr_(r), code: 'github' };
+  return { runs: (r.json && r.json.workflow_runs) || [] };
+}
+
+function runScan_() {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('EH_GITHUB_TOKEN')) return { error: ghErr_({ code: 0 }), code: 'no_token' };
+  const now = Date.now(), last = Number(props.getProperty('EH_SCAN_LAST')) || 0;
+  if (now - last < EH_SCAN_COOLDOWN_MS) return { error: 'a scan was started from EdgeHound in the last 10 minutes.', code: 'cooldown', last: last, waitMs: EH_SCAN_COOLDOWN_MS - (now - last) };
+  const list = scanRuns_();
+  if (list.error) return list;
+  const busy = list.runs.filter(function (x) { return x.status !== 'completed'; })[0];
+  if (busy) return { already: true, since: Date.parse(busy.created_at), run: runSum_(busy) };   // a scan is already on its way: don't spend credits twice
+  const r = gh_('post', '/repos/' + EH_REPO + '/actions/workflows/' + EH_SCAN_WORKFLOW + '/dispatches', { ref: 'main', inputs: { force: 'false' } });
+  if (r.code !== 204 && r.code !== 200) return { error: ghErr_(r), code: 'github' };
+  props.setProperty('EH_SCAN_LAST', String(now));
+  return { started: true, since: now };
+}
+
+// the first scan run created at or after `since` (a few seconds of clock slack), and whether its scan step was skipped
+function scanStatus_(since) {
+  const list = scanRuns_();
+  if (list.error) return list;
+  const t = Number(since) || 0;
+  const runs = list.runs.filter(function (x) { return Date.parse(x.created_at) >= t - 20000; })
+    .sort(function (a, b) { return Date.parse(a.created_at) - Date.parse(b.created_at); });
+  const run = runs[0];
+  if (!run) return { found: false };
+  const out = { found: true, run: runSum_(run) };
+  if (run.status === 'completed' && run.conclusion === 'success') {
+    const j = gh_('get', '/repos/' + EH_REPO + '/actions/runs/' + run.id + '/jobs');
+    const steps = j.code === 200 && j.json && j.json.jobs && j.json.jobs[0] ? j.json.jobs[0].steps || [] : [];
+    const step = steps.filter(function (s) { return s.name === 'Run scan'; })[0];
+    out.skipped = !!(step && step.conclusion === 'skipped');
+  }
+  return out;
+}
 
 function doGet() {
   return out_({ ok: true, app: 'EdgeHound bridge', version: EH_VERSION });
@@ -55,6 +139,8 @@ function doPost(e) {
 
     if (req.tool === 'hello') return out_({ version: EH_VERSION });
     if (req.tool === 'tx') return out_(locked_(function () { return tx_(ss, inp); }));
+    if (req.tool === 'run_scan') return out_(locked_(runScan_));
+    if (req.tool === 'scan_status') return out_(scanStatus_(inp.since));
 
     if (req.tool === 'get_values') {
       return out_({ values: trim_(ss.getRange(String(inp.range || '')).getDisplayValues()) });

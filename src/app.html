@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EdgeHound</title>
-<meta name="claude:search" content="EdgeHound, a phone app for a sports betting tracker. It lists new sharp-scan picks that fit a chosen price rule, logs a placed bet to a Google Sheet in one tap, and settles open bets as win, loss, push or cash out, and records sportsbook deposits and withdrawals, several at once. Its Stats tab maps which days and hours edges show up and how long they last, and charts show real profit against what closing line value predicts, bankroll against money deposited, weekly profit and average CLV by book, sport, bet type or price; a header button counts down to the next scheduled scan and opens the weekly scan schedule. Looks like a polished finance app: a green header with the hound mark, calm white cards and a dark mode. Also called a bet logger or wager tracker.">
+<meta name="claude:search" content="EdgeHound, a phone app for a sports betting tracker. It lists new sharp-scan picks that fit a chosen price rule, logs a placed bet to a Google Sheet in one tap, and settles open bets as win, loss, push or cash out, and records sportsbook deposits and withdrawals, several at once. Its Stats tab maps which days and hours edges show up and how long they last, and charts show real profit against what closing line value predicts, bankroll against money deposited, weekly profit and average CLV by book, sport, bet type or price; a header button counts down to the next scheduled scan and opens the weekly scan schedule, where the phone app can also start a scan on demand. Looks like a polished finance app: a green header with the hound mark, calm white cards and a dark mode. Also called a bet logger or wager tracker.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&display=swap" rel="stylesheet">
 <style>
@@ -981,7 +981,7 @@ if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,tx
 {
 const $=s=>document.querySelector(s), el=(t,c,txt)=>{const e=document.createElement(t); if(c) e.className=c; if(txt!=null) e.textContent=txt; return e;};
 const store={get(k,d){try{const v=localStorage.getItem("btp."+k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem("btp."+k,JSON.stringify(v));}catch(e){}}};
-let dash=null, edge=null, statsErr="", sched=null, schedErr="", schedKey="";
+let dash=null, edge=null, statsErr="", sched=null, schedErr="", schedKey="", creditsLeft=null;
 let txOK=null, queue=store.get("queue",[]), qBusy=false, fresh=null, loadErr="", loading=false, stakeOpen={};
 let circa=null, bonusCr=null, bonusErr="", bnForm=false, bnBusy=false, bnMsg=null, bnDel=null;
 // Circa tag helpers live in this block, next to el() and the circa data they read
@@ -1091,7 +1091,8 @@ function applyData(d, fromPhone){
   scanRaw=d.scan||[]; picks=parsePicks(scanRaw); lastRow=d.lastRow||1;
   const dv=d.dash;
   if(dv){ const u=num(cell(dv[25],5)), mb=num(cell(dv[28],5)); unit=u||unit; maxBet=mb||maxBet;   // Dashboard F26 (unit) and F29 (max bet)
-    const br=dv.slice(0,20).find(r=>r&&String(r[0]||"").trim().toLowerCase()==="total bankroll"); const bv=br?num(br[1]):null; bankroll=bv>0?bv:null; }
+    const br=dv.slice(0,20).find(r=>r&&String(r[0]||"").trim().toLowerCase()==="total bankroll"); const bv=br?num(br[1]):null; bankroll=bv>0?bv:null;
+    const cr=dv.find(r=>r&&cell(r,7)==="Left"); creditsLeft=cr&&cell(cr,8)!==""?cell(cr,8):null; }   // Dashboard ODDS API CREDITS, Left (H:I)
   wFirst=2; wagers=parseWagers(d.wagers||[],wFirst);   // History's time frames reach back to the first Wagers row
   skips=d.skips?parseSkips(d.skips):{};
   const er=d.errs||{};
@@ -2423,8 +2424,85 @@ function renderNextScan(){
   else if(next) b.append("Next scan ",el("b",null,minText(next.m)),(azDayStart(next.ms).ms!==azDayStart(now).ms?" "+DAY_NAMES[next.d].slice(0,3):"")+" · "+untilText(next.ms-now));
   else b.append("Scan schedule");
 }
+// ---- Run a scan now: in EdgeHound with your Google script on version 3, it starts the same GitHub scan your cron-job.org timers start.
+// The script holds the GitHub token, won't start one while a scan is already running, and allows one start from here every 10 minutes.
+// Inside Claude there's no way to start a GitHub run, so the card doesn't show there.
+const SN_COOL=10*6e4, SN_POLL=15000, SN_MAX=25*6e4;
+let snState=store.get("scanNow",null), snConfirm=false, snBusy=false, snErr="", snTimer=null;
+function snLive(){ return !!(snState&&(snState.phase==="queued"||snState.phase==="running")); }
+function snSave(){ store.set("scanNow",snState); }
+function snLine(s){
+  if(s.phase==="queued") return s.already?"A scan was already on its way (started "+azText(s.since)+"), so no second one was started. Waiting for it to finish.":"Scan started "+azText(s.since)+". Waiting for GitHub to pick it up.";
+  if(s.phase==="running") return "Scanning now, started "+azText(s.since)+". New picks usually land in a minute or two.";
+  if(Date.now()-(s.at||s.since)>2*36e5) return "";
+  if(s.phase==="done") return "Scan finished "+azText(s.at)+" and the picks here are refreshed.";
+  if(s.phase==="skipped") return "No game starts within 24 hours, so the scan at "+azText(s.since)+" skipped and used no credits.";
+  if(s.phase==="failed") return "The scan started "+azText(s.since)+" didn't finish on GitHub ("+(s.conclusion||"failed")+"). Your timed scans carry on as usual.";
+  if(s.phase==="lost") return "I couldn't follow the scan started "+azText(s.since)+". Check the Last scan wrote time below.";
+  return "";
+}
+function scanNowCard(){
+  if(!(mcp&&mcp.runScan)) return null;
+  const c=el("div","card"), t=el("div","top"); t.append(el("span","tag","Run a scan now")); c.append(t);
+  if(mcp.version&&mcp.version<3){ c.append(el("div","mu","Starting a scan from here needs version 3 of your EdgeHound Google script. Once that's in, the button shows here.")); return c; }
+  const now=Date.now(), s=snState, line=s?snLine(s):"";
+  if(line) c.append(el("div",snLive()?null:(s.phase==="done"||s.phase==="skipped"?"pos":"neg"),line));
+  if(snErr) c.append(el("div","neg",snErr));
+  if(snLive()) return c;
+  if(snConfirm){
+    c.append(el("div",null,"Start a sharp scan now? It uses Odds API credits, about 30 a scan"+(creditsLeft?" ("+creditsLeft+" left this month)":"")+". If no game starts within 24 hours it skips and uses none."));
+    const row=el("div","row"), go=el("button","btn","Start the scan"), no=el("button","btn alt","Cancel");
+    go.type=no.type="button"; go.disabled=snBusy; go.onclick=startScanNow; no.onclick=()=>{ snConfirm=false; renderScans(); };
+    row.append(go,no); c.append(row); return c;
+  }
+  const wait=s&&s.mine&&s.since?SN_COOL-(now-s.since):0;
+  const row=el("div","row"), b=el("button","btn","Run a scan now"); b.type="button"; b.disabled=snBusy||wait>0;
+  b.onclick=()=>{ snConfirm=true; snErr=""; renderScans(); };
+  row.append(b); c.append(row);
+  c.append(el("div","mu",wait>0?"You can start another "+untilText(wait)+".":"Starts the same scan your timers run, and the phone alert comes as usual."));
+  return c;
+}
+async function startScanNow(){
+  if(snBusy) return; snBusy=true; snErr=""; renderScans();
+  try{
+    const r=await mcp.runScan();
+    if(r&&(r.started||r.already)){ snState={since:Number(r.since)||Date.now(), phase:"queued", already:!!r.already, mine:!!r.started}; snSave(); pollScan(); }
+    else snErr="The scan didn't start, and the script didn't say why.";
+  }catch(e){
+    const c=e&&e.code;
+    snErr=c==="cooldown"?"A scan was started from EdgeHound in the last 10 minutes, maybe on your other device. Try again in a few minutes."
+      :e&&e.message==="EdgeHound can't do that."?"Your EdgeHound Google script needs its version 3 update first."
+      :c==="offline"?"There's no signal right now, so the scan didn't start."
+      :"The scan didn't start: "+(e&&e.message?String(e.message).slice(0,200):"no answer from your script.");
+  }
+  snBusy=false; snConfirm=false; renderScans();
+}
+function pollScan(){
+  clearTimeout(snTimer); if(!snLive()||!(mcp&&mcp.scanStatus)) return;
+  snTimer=setTimeout(async()=>{
+    if(!snLive()) return;
+    try{
+      const r=await mcp.scanStatus(snState.since);
+      if(r&&r.found&&r.run){
+        if(r.run.status==="completed"){
+          snState.conclusion=r.run.conclusion||""; snState.at=Date.parse(r.run.updated)||Date.now();
+          snState.phase=r.run.conclusion==="success"?(r.skipped?"skipped":"done"):"failed";
+        } else snState.phase=r.run.status==="in_progress"?"running":"queued";
+      } else if(Date.now()-snState.since>5*6e4) snState.phase="lost";
+    }catch(e){}   // no answer this time: ask again next round
+    if(snLive()&&Date.now()-snState.since>SN_MAX) snState.phase="lost";
+    snSave();
+    if(snState.phase==="done"){
+      if(!busy&&!qBusy&&!openForm&&!skipForm&&cashForm==null&&payForm==null&&!bnForm&&!bnBusy&&!cfHold()) await load();
+      if($("#v-scans").classList.contains("hidden")) status("Your scan finished and the picks are refreshed.",true);
+    }
+    if(!$("#v-scans").classList.contains("hidden")) renderScans();
+    pollScan();
+  },SN_POLL);
+}
 function renderScans(){
   const box=$("#scansview"); box.textContent="";
+  { const sn=scanNowCard(); if(sn) box.append(sn); }
   if(!sched){ box.append(el("p","empty",schedErr||"Loading the scan schedule…")); return; }
   if(!sched.slots.length){ box.append(el("p","empty","I couldn't find any Sharp scan times on the Schedule tab of your sheet.")); return; }
   const now=Date.now(), {next,last}=scanAround(sched,now), today=azDayStart(now), list=daySlots(sched,today.d);
@@ -2453,7 +2531,9 @@ function renderScans(){
 }
 function tickScans(){
   renderNextScan(); renderFresh();
-  if(!sched||$("#v-scans").classList.contains("hidden")) return;
+  if($("#v-scans").classList.contains("hidden")) return;
+  if(snState&&snState.since&&Date.now()-snState.since<SN_COOL+3e4&&!snConfirm){ renderScans(); return; }
+  if(!sched) return;
   const {next,last}=scanAround(sched,Date.now());
   if((next?next.ms:"")+"|"+(last?last.ms:"")!==schedKey){ renderScans(); return; }
   const s=$("#sc-next-s"); if(s&&next) s.textContent=(azDayStart(next.ms).ms!==azDayStart(Date.now()).ms?DAY_NAMES[next.d]+", ":"")+untilText(next.ms-Date.now());
@@ -2475,8 +2555,8 @@ window.addEventListener("online",()=>{ renderFresh(); renderQueue(); if(mcp) loa
 window.addEventListener("offline",()=>{ renderFresh(); renderQueue(); });
 (window.claude?window.claude.use("mcp"):Promise.resolve(null)).then(m=>{
   if(!m){ status("This page needs your Google Sheets connection, which only works when you open it on claude.ai while signed in."); $("#stats").textContent="Not connected"; return; }
-  mcp=m; load();
-  if(mcp.hello) mcp.hello().then(()=>{ renderQueue(); flushQueue(); },()=>{});   // is your EdgeHound script on version 2 (one-step saves)?
+  mcp=m; load(); if(snLive()) pollScan();
+  if(mcp.hello) mcp.hello().then(()=>{ renderQueue(); renderScans(); flushQueue(); },()=>{});   // is your EdgeHound script on version 2 (one-step saves)?
   // no refresh while a form is open, so a refresh never wipes what you're typing
   setInterval(()=>{ if(!document.hidden&&!busy&&!qBusy&&!openForm&&!skipForm&&cashForm==null&&payForm==null&&!bnForm&&!bnBusy&&!cfHold()) load(); },180000);
 }).catch(()=>status("Couldn't start the Google Sheets connection here."));

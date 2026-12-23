@@ -76,3 +76,25 @@ private key stay the same, so nothing changes on the phone or tablet.
 
 With version 2 the app also keeps working with no signal: it opens with the last data it loaded
 ("Updated X min ago"), and anything you save waits on the phone and goes to the sheet once you're back online.
+
+## Script version 3: Run a scan now (Dec 2026)
+
+Version 3 adds a **Run a scan now** card at the top of the scan schedule (tap the next-scan button in the
+green header). It starts the same sharp scan on GitHub that the cron-job.org timers start, then follows the run
+and refreshes the picks when it's done. Each scan uses Odds API credits (about 30), so the app asks first, the
+script won't start one while another scan is running, and it allows one start from EdgeHound every 10 minutes.
+If no game starts within 24 hours, the scan skips itself and uses no credits, the same as a timed scan.
+
+The script needs its own GitHub token, kept in Script Properties. The token never reaches the phone or this repository.
+
+1. On GitHub: **Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token**.
+   Name it **EdgeHound scan button**, pick an expiration, set **Repository access** to **Only select repositories:
+   betting-models**, and under **Repository permissions** set **Actions** to **Read and write**. Generate it and copy it.
+2. In the EdgeHound Apps Script project: **Project Settings** (gear) > **Script Properties** > **Add script property**,
+   name **EH_GITHUB_TOKEN**, value: the token. Save.
+3. In the editor, replace all of `Code.gs` with the new `apps-script/EdgeHound.gs` and save.
+4. Pick **edgehoundCheckGitHub** and tap **Run**. Google asks once more for permission, this time to connect to an
+   outside service (GitHub): **Advanced > Go to EdgeHound > Allow**. The log should say **GitHub token works**.
+5. **Deploy > Manage deployments > pencil (Edit) > Version: New version > Deploy**. The URL and key stay the same.
+
+The card only shows in EdgeHound; the Claude version of the page can't start a GitHub run.

@@ -88,6 +88,15 @@
         throw e;
       }).then(function (v) { mcp.version = v; try { localStorage.setItem("eh.ver", String(v)); } catch (e) {} return v; });
     },
+    // version 3 of your Google script can start one sharp scan on GitHub and say how it's going (see EdgeHound.gs, runScan_)
+    runScan: function () {
+      if (!conn) return Promise.reject({ message: "EdgeHound isn't connected yet. Tap Connection." });
+      return post(conn, "run_scan", { spreadsheetId: SHEET_ID });
+    },
+    scanStatus: function (since) {
+      if (!conn) return Promise.reject({ message: "EdgeHound isn't connected yet. Tap Connection." });
+      return post(conn, "scan_status", { spreadsheetId: SHEET_ID, since: since });
+    },
     tx: function (input) {
       if (!conn) return Promise.reject({ message: "EdgeHound isn't connected yet. Tap Connection." });
       return post(conn, "tx", input).catch(function (e) {
