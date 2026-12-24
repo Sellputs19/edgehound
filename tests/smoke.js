@@ -74,7 +74,17 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   a.ok(/FanDuel · 30% parlay boost/.test(pv),"boost card");
   a.ok(/Log this bet/.test(pv),"best found");
   click([...$("#pbview").querySelectorAll("button")].find(b=>/Log this bet/.test(b.textContent))); await sleep(50);
-  const f=$("#pbview form"); f.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(600);
+  const f=$("#pbview form");
+  { // the odds he got reprice EV and the bet (Dec 24 2026)
+    const [oi,si]=[...f.querySelectorAll("input")], o0=oi.value, s0=si.value, liveTxt=()=>[...f.querySelectorAll("p")].map(p=>p.textContent).find(t=>/^At [+-]\d+: EV/.test(t))||"";
+    console.log("BOOST LOG FORM:",o0,s0,"|",liveTxt());
+    a.ok(/^At \+\d+: EV \+\d+\.\d% · bet \$\d+\.$/.test(liveTxt()),"live EV at the suggested odds");
+    type(oi,String(Math.round(Number(o0)*0.6))); await sleep(10); console.log("LOWER:",liveTxt(),"stake",si.value);
+    a.ok(/under your 3% bar|isn't worth betting|EV \+/.test(liveTxt()),"live EV follows typed odds");
+    type(si,"12"); type(oi,o0); await sleep(10);
+    a.ok(si.value==="12","stake he typed is kept");
+    si.value=s0; }
+  f.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(600);
   console.log("AFTER LOG:",$("#pbview").textContent.slice(0,300));
   console.log("WRITES:",JSON.stringify(writes.slice(-6)).slice(0,1500));
   a.ok(writes.some(x=>/^Parlay_Legs!A2:P3$/.test(x.range)),"legs written");

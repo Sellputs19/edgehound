@@ -2737,7 +2737,18 @@ function pbLogForm(b, lg){
   const odds=inp("Boosted odds you got",String(us),"decimal",true), stake=inp("Stake ($)",String(lg.stake||""),"decimal");
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Log to Wagers"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ pbLog=null; renderPB(); }; row.append(save,cancel);
-  f.append(odds,stake,el("p","mu full","Logged as one Wagers row at the boosted odds, with each leg saved so its closing line gives this bet a CLV. The boost is marked used."),row,msg);
+  // the odds you actually got set the EV and bet size (Dec 24 2026, Kyle: "update +ev and bet amount based on my actual odds"): same fair
+  // chance (Pinnacle no-vig, legs multiplied), same half-Kelly sizing and boost max; the Stake box follows until you type your own
+  const live=el("p","full"), oi=odds.querySelector("input"), si=stake.querySelector("input"); let stakeMine=false;
+  const recheck=()=>{ const o=num(oi.value); live.textContent=""; live.className="full";
+    if(!(o&&Math.abs(o)>=100)||!(lg.best.pf>0)) return;
+    const pay=toDec(o), ev=lg.best.pf*pay-1, st=pbStake(ev,pay,b.maxBet), good=ev*100>=BARS.parlayMin;
+    live.className="full "+(good?"ok":ev>0?"mu":"err");
+    live.textContent="At "+amer(o)+": EV "+edgeTxt(ev*100)+(good?(st?" · bet $"+st:""):ev>0?" · under your "+BARS.parlayMin+"% bar, so skipping it is fine":" · this price loses money on average, so it isn't worth betting")+".";
+    if(!stakeMine) si.value=good&&st?String(st):""; };
+  oi.addEventListener("input",recheck); si.addEventListener("input",()=>{ stakeMine=true; });
+  recheck();
+  f.append(odds,stake,live,el("p","mu full","Logged as one Wagers row at the boosted odds, with each leg saved so its closing line gives this bet a CLV. The boost is marked used."),row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return; const o=num(val(odds)), st=num(val(stake));
     if(!(o&&Math.abs(o)>=100)){ msg.textContent="Enter odds like +350."; return; } if(!(st>0)){ msg.textContent="Enter a stake."; return; }
     busy=true; save.disabled=true; msg.textContent="Saving…";
