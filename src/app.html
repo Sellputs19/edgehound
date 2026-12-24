@@ -217,21 +217,23 @@ tr.mine td{background:var(--tint);font-weight:600}
 </section>
 <section id="v-open" class="hidden"><div id="open"><p class="empty">Loading open bets…</p></div></section>
 <section id="v-add" class="hidden">
-<p class="mu">For a bet that didn't come from the scan. It goes on Wagers as Pending, under User.</p>
+<p class="mu" id="a-intro">For a bet that didn't come from the scan. It goes on Wagers as Pending, under User.</p>
 <form class="log" id="addform">
+<div class="full chseg" id="a-kind" style="margin:0" aria-label="Kind of bet"></div>
 <label class="full">Find the game on Pinnacle (optional)<input id="a-q" autocomplete="off" placeholder="Team name, like Raiders"></label>
 <div class="full" id="a-res"></div>
-<label class="full">Matchup<input name="matchup" required placeholder="Away @ Home"></label>
-<label class="full">Selection<input name="sel" required></label>
+<div class="full hidden" id="a-legs"></div>
+<label class="full" id="a-l-matchup"><span id="a-t-matchup">Matchup</span><input name="matchup" required placeholder="Away @ Home"></label>
+<label class="full" id="a-l-sel">Selection<input name="sel" required></label>
 <label>Book<select name="book"></select></label>
 <label>Sport<select name="sport"></select></label>
-<label>Bet type<select name="market"></select></label>
-<label>Line<input name="line" inputmode="decimal" value="0"></label>
-<label>Odds<input name="odds" inputmode="decimal" required></label>
+<label id="a-l-market">Bet type<select name="market"></select></label>
+<label id="a-l-line">Line<input name="line" inputmode="decimal" value="0"></label>
+<label><span id="a-t-odds">Odds</span><input name="odds" inputmode="decimal" required></label>
 <label>Stake ($)<input name="stake" inputmode="decimal" required></label>
 <label>Bonus bet part ($)<input name="bonus" inputmode="decimal" placeholder="0"></label>
 <p class="mu full" style="margin:0">Leave bonus blank for an all-cash bet. If you lose, only the cash part counts as lost.</p>
-<label class="full">Game start (Arizona time)<input name="start" type="datetime-local"></label>
+<label class="full"><span id="a-t-start">Game start (Arizona time)</span><input name="start" type="datetime-local"></label>
 <div class="full row"><button class="btn" type="submit">Log to Wagers</button></div>
 <div class="full" id="addmsg"></div>
 </form>
@@ -560,6 +562,7 @@ function oppositeOpen(p, wagers, queue){
     const wt=oppTeams(w.matchup); if(!oppGame(pt,wt)) return;
     if(w.start&&p.startMs&&Math.abs(serialToMs(w.start)-p.startMs)>12*3600e3) return;   // same teams, another day
     const wm=String(w.market||"").trim(), wsel=cleanSel(w.sel,wm);
+    if(!["Moneyline","Spread","Total"].includes(wm)) return;   // a parlay or prop isn't one side of this game (an SGP's selection can name a team)
     let opp=false, o=null, pk=null;
     if(pm==="Total"&&wm==="Total"){
       const ws=oppNorm(wsel); if(!/^(over|under)$/.test(ws)||!/^(over|under)$/.test(ps)||ws===ps) return;
@@ -974,8 +977,51 @@ function bonusBalances(credits, wagers, today){
       expired:r2(gone.reduce((t,c)=>t+c.left,0)), unmatched:r2(over), next:next?{day:next.exp, amt:r2(next.left)}:null};
   }).sort((a,b)=>b.left-a.left||a.book.localeCompare(b.book));
 }
+// ---- parlays (Dec 24 2026, Kyle: "build same game parlays and regular parlays in the other bets tab") ----
+// One Wagers row per parlay, the way the older parlay rows were typed: Bet Type "Parlay" (the sheet's Bet Type list allows nothing
+// else, so a same game parlay is "Parlay" too, with "SGP: " at the front of its selection), Line 0, Odds = the book's parlay price,
+// Selection = the legs joined with ", ". The scan's auto-settle and closing line skip Parlay rows, so they're settled by hand.
+// A leg: {sel, market, line, odds (the book's leg price, or null), matchup, sport (scan key), start (datetime-local), fair (Pinnacle no-vig), pin}
+function plLegText(l){
+  const s=String(l.sel||"").trim(), ln=num(l.line);
+  if(l.market==="Spread"&&ln!=null) return s+" "+(ln>0?"+":"")+ln;
+  if(l.market==="Total"&&ln!=null) return s+" "+ln;
+  if(l.market==="Moneyline"&&!/^draw$/i.test(s)) return s+" ML";
+  return s;
+}
+function plLegKey(l){ return [l.matchup||"",l.market||"",l.sel||"",l.line==null?"":l.line].join("|"); }
+function plSel(legs, sgp){ return (sgp?"SGP: ":"")+(legs||[]).map(plLegText).join(", "); }
+// Matchup (E): the game for a same game parlay; for a parlay the games of the legs, or "3-leg parlay" when no leg names one
+function plMatchup(legs, sgp, game){
+  if(sgp) return String(game||"").trim();
+  const g=[...new Set((legs||[]).map(l=>String(l.matchup||"").trim()).filter(Boolean))];
+  return g.length?g.join(" + ")+((legs||[]).some(l=>!String(l.matchup||"").trim())?" + more":""):(legs||[]).length+"-leg parlay";
+}
+// Sport (D): the one sport every leg that names a sport shares; "Other" when they're mixed; null when no leg names one
+function plSport(legs){ const s=[...new Set((legs||[]).filter(l=>l.sport).map(l=>wagerSport(l.sport)))]; return s.length===1?s[0]:s.length?"Other":null; }
+// the latest leg start, as a datetime-local value ("" when none): the parlay is open until its last game
+function plStart(legs){ return (legs||[]).map(l=>l.start||"").filter(Boolean).sort().pop()||""; }
+// the legs' own prices multiplied, as American odds; null unless every leg has a price
+function plOdds(legs){ if(!(legs||[]).length||legs.some(l=>!(Math.abs(num(l.odds))>=100))) return null; return decToAmer(legs.reduce((d,l)=>d*toDec(num(l.odds)),1)); }
+// fair chance the parlay wins from Pinnacle's no-vig prices, treating legs as independent; only for a regular parlay with every leg
+// from Pinnacle and no two legs from one game (legs from one game move together, which Pinnacle's prices can't capture)
+function plFair(legs, sgp){
+  if(sgp) return {state:"sgp"};
+  if(!(legs||[]).length) return {state:"none"};
+  const miss=legs.filter(l=>!(l.fair>0&&l.fair<1)).length; if(miss) return {state:"missing", n:miss};
+  const seen={}; for(const l of legs){ const g=String(l.matchup||"").trim().toLowerCase(); if(g&&seen[g]) return {state:"same", game:l.matchup}; seen[g]=1; }
+  return {state:"ok", fair:legs.reduce((p,l)=>p*l.fair,1)};
+}
+function plEdge(odds, fair){ return Math.abs(num(odds))>=100&&fair>0&&fair<1?(toDec(num(odds))*fair-1)*100:null; }
+// what's missing before a parlay can be logged, or "" when it's ready
+function plCheck(legs, sgp, game){
+  if((legs||[]).length<2) return "Add at least 2 legs.";
+  if(legs.some(l=>!String(l.sel||"").trim())) return "Every leg needs a name.";
+  if(sgp&&!String(game||"").trim()) return "Pick the game on Pinnacle or type it in the Game box.";
+  return "";
+}
 function serialText(s){ const d=new Date((s-25569)*86400e3); return (d.getUTCMonth()+1)+"/"+d.getUTCDate(); }
-if(typeof module!=="undefined") module.exports={hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,lineAt,sameLine,fairAtLine,pinLineNow,liveCheck,lineEst,estAtLine,estLimit,nCdf,nInv,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,edgeTxt,edgeVerdict,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
+if(typeof module!=="undefined") module.exports={plLegText,plLegKey,plSel,plMatchup,plSport,plStart,plOdds,plFair,plEdge,plCheck,hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,lineAt,sameLine,fairAtLine,pinLineNow,liveCheck,lineEst,estAtLine,estLimit,nCdf,nInv,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,edgeTxt,edgeVerdict,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
 
 </script>
 <script>
@@ -1660,11 +1706,14 @@ function addSearch(){
   if(addGame){
     const rows=(boostPinRows||[]).filter(r=>r.matchup===addGame.matchup&&r.start===addGame.start), ord={Moneyline:0,Spread:1,Total:2};
     rows.sort((a,b)=>(ord[a.market]??9)-(ord[b.market]??9));
-    res.append(el("p","sub","Filled in the game. Tap your side to fill Selection, Bet type and Line, or type them yourself."));
+    const multi=addKind!=="single";
+    res.append(el("p","sub",multi?(addKind==="sgp"?"Filled in the game. Tap each side you want as a leg; tap again to take it out. Type props in the legs below.":"Tap a side to add it as a leg; tap again to take it out. Then pick a different game for the next leg."):"Filled in the game. Tap your side to fill Selection, Bet type and Line, or type them yourself."));
     rows.forEach(r=>{ const k=r.market+"|"+r.sel, b=btn(r.sel+" · "+r.market,"Pinnacle "+amer(r.pin)+", fair "+amer(decToAmer(1/r.fair)),()=>{
+      if(multi){ plToggle(legFromRow(r)); addSearch(); return; }
       addSide=k; E.sel.value=cleanSel(r.sel,r.market); E.market.value=r.market; E.line.value=pinRowLine(r); addSearch(); E.odds.focus(); });
-      b.setAttribute("aria-pressed",String(addSide===k)); if(addSide===k){ b.style.borderColor="var(--gdeep)"; b.style.borderWidth="2px"; } res.append(b); });
-    if(addSide){ const r=rows.find(x=>x.market+"|"+x.sel===addSide); if(r){ const w=walkAway(r.fair);
+      const on=multi?plHas(legFromRow(r)):addSide===k;
+      b.setAttribute("aria-pressed",String(on)); if(on){ b.style.borderColor="var(--gdeep)"; b.style.borderWidth="2px"; } res.append(b); });
+    if(addSide&&!multi){ const r=rows.find(x=>x.market+"|"+x.sel===addSide); if(r){ const w=walkAway(r.fair);
       res.append(el("p","ok","Any price better than "+amer(decToAmer(1/r.fair))+" beats Pinnacle"+(w!=null?"; "+amer(w)+" or better is a 1% edge":"")+". Enter your odds and book.")); } }
     const again=el("button","btn alt","Different game"); again.type="button"; again.style.marginTop="8px";
     again.onclick=()=>{ addGame=null; addSide=null; const q=$("#a-q"); addSearch(); if(q) q.focus(); }; res.append(again);
@@ -1678,19 +1727,100 @@ function addSearch(){
   if(!games.length){ res.append(el("p","sub","No game on Pinnacle_Lines matches that. It has games from the last scan; you can type the bet in below.")); return; }
   games.forEach(r=>res.append(btn(r.matchup,tag(r.sport)+" · "+r.start,()=>{
     addGame={matchup:r.matchup,start:r.start}; addSide=null;
+    if(addKind==="parlay"){ addSearch(); return; }   // a parlay's matchup, sport and start come from its legs
+    if(addKind==="sgp"){ const n=plLegs.length; plLegs=plLegs.filter(l=>!l.matchup||l.matchup===r.matchup);   // legs from another game leave a same game parlay
+      if(plLegs.length<n) status("Started a same game parlay on "+r.matchup+"; legs from the other game came out.",true); }
     E.matchup.value=r.matchup; E.sport.value=wagerSport(r.sport); const st=pinStartLocal(r.start,Date.now()); if(st) E.start.value=st;
+    if(addKind==="sgp"){ plSync(); renderLegs(); }
     addSearch(); })));
 }
 $("#a-q").addEventListener("input",()=>{ addGame=null; addSide=null; addSearch(); });
 $("#a-q").addEventListener("focus",()=>boostLoadPin());
 $("#a-q").addEventListener("keydown",e=>{ if(e.key==="Enter") e.preventDefault(); });
 $("#addform").addEventListener("reset",()=>{ addGame=null; addSide=null; setTimeout(addSearch,0); });
+// ---- Other bet: parlays and same game parlays (Dec 24 2026) ----
+// Single bet works as before. Parlay / Same game parlay: legs come from the Pinnacle search (tap a side) or are typed (props too),
+// each with the book's leg price if you want the legs multiplied; the parlay logs as one Wagers row (see plSel / plMatchup).
+const PL_KINDS=[["single","Single bet"],["parlay","Parlay"],["sgp","Same game parlay"]];
+let plSaved=store.get("parlay",{}), addKind=PL_KINDS.some(k=>k[0]===plSaved.kind)?plSaved.kind:"single", plLegs=Array.isArray(plSaved.legs)?plSaved.legs:[];
+function plSave(){ const f=$("#addform"); store.set("parlay",{kind:addKind, legs:plLegs, game:f&&addKind==="sgp"?f.elements.matchup.value:(plSaved.game||"")}); }
+function legFromRow(r){ return {sel:cleanSel(r.sel,r.market), market:r.market, line:pinRowLine(r), odds:null, matchup:r.matchup, sport:r.sport,
+  start:pinStartLocal(r.start,Date.now()), fair:r.fair, pin:r.pin}; }
+function plHas(l){ const k=plLegKey(l); return plLegs.some(x=>plLegKey(x)===k); }
+function plToggle(l){ const k=plLegKey(l); if(plHas(l)) plLegs=plLegs.filter(x=>plLegKey(x)!==k); else plLegs.push(l); plSync(); renderLegs(); }
+// Sport and game start follow the legs (you can still change them)
+function plSync(){ const f=$("#addform"); if(!f) return; const E=f.elements, sp=plSport(plLegs), st=plStart(plLegs);
+  if(sp) E.sport.value=sp; if(st) E.start.value=st; plSave(); }
+function setKind(k){
+  const f=$("#addform"), E=f.elements, multi=k!=="single", sgp=k==="sgp";
+  if(addKind!==k&&addKind==="sgp"&&!sgp) plSaved.game=E.matchup.value;
+  addKind=k; addSide=null;
+  ["#a-l-sel","#a-l-market","#a-l-line"].forEach(id=>$(id).classList.toggle("hidden",multi));
+  $("#a-l-matchup").classList.toggle("hidden",k==="parlay"); $("#a-legs").classList.toggle("hidden",!multi);
+  E.sel.required=!multi; E.matchup.required=!multi||sgp;
+  $("#a-t-matchup").textContent=sgp?"Game":"Matchup";
+  $("#a-t-odds").textContent=multi?"Parlay odds (the book's price)":"Odds";
+  $("#a-t-start").textContent=multi?"Last game starts (Arizona time)":"Game start (Arizona time)";
+  $("#a-intro").textContent=multi?"Build the parlay, then enter the book's price. It goes on Wagers as one Pending bet, Bet type Parlay, under User. The scan doesn't grade parlays, so settle it in Open bets."
+    :"For a bet that didn't come from the scan. It goes on Wagers as Pending, under User.";
+  $("#a-q").placeholder=multi?"Team name, like Raiders. Tap a side to add a leg":"Team name, like Raiders";
+  f.querySelector("button[type=submit]").textContent=multi?"Log parlay to Wagers":"Log to Wagers";
+  if(sgp&&!E.matchup.value&&plSaved.game) E.matchup.value=plSaved.game;
+  const row=$("#a-kind"); row.textContent=""; PL_KINDS.forEach(([v,t])=>{ const b=el("button","chip",t); b.type="button"; b.setAttribute("aria-pressed",String(v===k));
+    b.onclick=()=>{ setKind(v); const n=[...$("#a-kind").children].find(x=>x.textContent===t); if(n) n.focus(); }; row.append(b); });
+  if(multi) plSync(); else plSave();
+  renderLegs(); addSearch();
+}
+function plSummary(){
+  const box=$("#a-sum"); if(!box) return; box.textContent=""; const f=$("#addform"), E=f.elements, sgp=addKind==="sgp", odds=num(E.odds.value);
+  const prod=plOdds(plLegs);
+  if(prod!=null){ const p=el("p","sub","Your leg prices multiply to "+amer(prod)+(sgp?". A same game parlay usually pays less than that; enter the book's price.":"."));
+    if(odds!==prod){ const b=el("button","btn alt","Use "+amer(prod)); b.type="button"; b.style.marginLeft="8px"; b.onclick=()=>{ E.odds.value=prod; plSummary(); E.odds.focus(); }; p.append(b); }
+    box.append(p); }
+  else if(plLegs.length) box.append(el("p","sub","Add each leg's price to see them multiplied, or just enter the book's parlay price."));
+  const fr=plFair(plLegs,sgp);
+  if(fr.state==="sgp"&&plLegs.length) box.append(el("p","sub","No edge check for a same game parlay: its legs depend on each other, and Pinnacle's prices can't show by how much."));
+  else if(fr.state==="missing"&&plLegs.length) box.append(el("p","sub",fr.n===plLegs.length?"Edge check needs legs from the Pinnacle search.":"Edge check needs every leg from the Pinnacle search ("+fr.n+" typed)."));
+  else if(fr.state==="same") box.append(el("p","sub","Two legs are from "+fr.game+", so they depend on each other and the edge check is off. Same game parlay fits that better."));
+  else if(fr.state==="ok"){ const fa=decToAmer(1/fr.fair), w=walkAway(fr.fair), e=plEdge(odds,fr.fair);
+    box.append(el("p","sub","Fair price from Pinnacle (no vig, legs treated as independent): "+amer(fa)+(w!=null?". "+amer(w)+" or better is a 1% edge.":".")));
+    if(e!=null){ const v=edgeVerdict(e); box.append(el("p",v==="good"?"ok":"msg","At "+amer(odds)+": "+edgeTxt(e)+" vs Pinnacle"+(v==="good"?".":v==="thin"?", thin.":", past your walk-away."))); } }
+}
+function renderLegs(){
+  const box=$("#a-legs"); if(!box) return; box.textContent=""; if(addKind==="single") return;
+  box.append(el("b",null,"Legs ("+plLegs.length+")"));
+  if(!plLegs.length) box.append(el("p","mu",addKind==="sgp"?"Pick the game above and tap sides, or type legs below (props too).":"Tap sides in the Pinnacle search above, or type legs below."));
+  plLegs.forEach((l,i)=>{
+    const c=el("div","card"); c.style.cssText="margin-top:8px;padding:10px 12px";
+    const t=el("div",null,plLegText(l)), sub=[l.matchup&&addKind!=="sgp"?l.matchup:"", l.fair>0?"Pinnacle "+amer(l.pin)+", fair "+amer(decToAmer(1/l.fair)):""].filter(Boolean).join(" · ");
+    t.style.cssText="font-weight:700;font-size:15px"; c.append(t); if(sub) c.append(el("div","mu",sub));
+    const row=el("div","row"); row.style.cssText="margin-top:6px;align-items:end";
+    const lab=el("label",null,"Leg price (optional)"), i2=el("input"); i2.inputMode="decimal"; i2.value=l.odds==null?"":l.odds; i2.setAttribute("aria-label","Leg "+(i+1)+" price");
+    i2.oninput=()=>{ const v=num(i2.value); l.odds=v!=null&&Math.abs(v)>=100?v:null; plSave(); plSummary(); };
+    lab.append(i2); lab.style.flex="1"; row.append(lab); addSign(i2);
+    const rm=el("button","btn alt","Remove"); rm.type="button"; rm.setAttribute("aria-label","Remove leg "+plLegText(l));
+    rm.onclick=()=>{ plLegs.splice(i,1); plSync(); renderLegs(); addSearch(); }; row.append(rm);
+    c.append(row); box.append(c); });
+  const add=el("div","row"); add.style.cssText="margin-top:10px;align-items:end;flex-wrap:wrap";
+  const lt=el("label",null,"Type a leg"), ti=el("input"); ti.id="a-leg"; ti.placeholder=addKind==="sgp"?"Like Allen anytime TD":"Like Chiefs ML"; lt.append(ti); lt.style.flex="2 1 160px";
+  const lo=el("label",null,"Price"), oi=el("input"); oi.id="a-leg-odds"; oi.inputMode="decimal"; oi.placeholder="+150"; lo.append(oi); lo.style.flex="1 1 90px";
+  const ab=el("button","btn alt","Add leg"); ab.type="button";
+  const go=()=>{ const s=ti.value.trim(); if(!s){ ti.focus(); return; } const v=num(oi.value);
+    plLegs.push({sel:s, market:"Other", line:null, odds:v!=null&&Math.abs(v)>=100?v:null, matchup:null, sport:null, start:"", fair:null, pin:null});
+    plSync(); renderLegs(); const n=$("#a-leg"); if(n) n.focus(); };
+  ab.onclick=go; [ti,oi].forEach(x=>x.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); go(); } }));
+  add.append(lt,lo,ab); box.append(add); addSign(oi);
+  const sum=el("div"); sum.id="a-sum"; sum.style.marginTop="8px"; box.append(sum); plSummary();
+}
+$("#addform").elements.odds.addEventListener("input",()=>{ if(addKind!=="single") plSummary(); });
+$("#addform").elements.matchup.addEventListener("input",()=>{ if(addKind==="sgp") plSave(); });
 function renderAdd(){
   const f=$("#addform");
   if(!f.querySelector(".sgn")){ addSign(f.elements.odds); addSign(f.elements.line); }
   const fill=(n,list)=>{const s=f.elements[n]; if(s.options.length) return; list.forEach(x=>{const o=el("option",null,x);o.value=x;s.append(o);});};
   fill("book",BOOKS); fill("sport",SPORTS); fill("market",MARKETS);
   if(!f.elements.stake.value) f.elements.stake.value=unit;
+  if(!$("#a-kind").children.length) setKind(addKind);
 }
 $("#addform").onsubmit=async ev=>{
   ev.preventDefault(); if(busy) return; const f=ev.target, m=$("#addmsg"), E=f.elements;
@@ -1700,12 +1830,18 @@ $("#addform").onsubmit=async ev=>{
   const bonus=readBonus(E.bonus.value,stake); if(bonus==null){ m.textContent="Bonus bet part has to be from 0 up to your "+m2(stake)+" stake."; return; }
   let startSerial=""; if(E.start.value){ const [d,t]=E.start.value.split("T"), [Y,Mo,D]=d.split("-").map(Number), [h,mi]=t.split(":").map(Number); startSerial=azSerial(Date.UTC(Y,Mo-1,D,h,mi)-AZ_OFFSET_H*3600e3); }
   const o={dateSerial:betDateSerial(Date.now()),book:E.book.value,sport:E.sport.value,matchup:E.matchup.value.trim(),sel:E.sel.value.trim(),market:E.market.value,line:Number(E.line.value)||0,odds,stake,bonus};
+  const multi=addKind!=="single", sgp=addKind==="sgp";
+  if(multi){ const chk=plCheck(plLegs,sgp,o.matchup); if(chk){ m.textContent=chk; return; }
+    o.market="Parlay"; o.line=0; o.sel=plSel(plLegs,sgp); o.matchup=plMatchup(plLegs,sgp,o.matchup); }
   busy=true; m.textContent="Saving…";
   o.startSerial=startSerial;
   try{
     const res=await logBet(o,null,false);
-    m.textContent=res.queued?savedText(res,o.sel+" "+amer(o.odds)+" at "+o.book+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+"."):"Logged on Wagers, row "+res.row+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+".";
-    f.reset(); E.stake.value=unit; E.line.value=0; busy=false; if(res.queued) renderAll(); else await load();
+    m.textContent=(res.queued?savedText(res,o.sel+" "+amer(o.odds)+" at "+o.book+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+"."):"Logged on Wagers, row "+res.row+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+".")
+      +(multi?" Settle it in Open bets when it's over; the scan doesn't grade parlays.":"");
+    f.reset(); E.stake.value=unit; E.line.value=0;
+    if(multi){ plLegs=[]; plSaved.game=""; plSave(); renderLegs(); }
+    busy=false; if(res.queued) renderAll(); else await load();
   }catch(e){ m.textContent=errText(e)+partNote(); }
   busy=false;
 };
