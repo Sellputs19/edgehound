@@ -46,8 +46,9 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   // boost bets show with My Telegram alerts (Dec 24 2026); Skip hides one on Picks only, and the Boost bets view lists them alone
   const bp=()=>[...d.querySelectorAll("#picks .card.pbpick")];
   a.ok(bp().length>=1&&/boosted/.test(bp()[0].textContent),"boost bet under My Telegram alerts");
-  const bpN=bp().length; click([...bp()[0].querySelectorAll("button")].find(b=>b.textContent==="Skip")); await sleep(50);
-  a.ok(bp().length===bpN-1&&/still in Boost > Your boosts/.test($("#picks").textContent),"boost skip hides it on Picks");
+  const bpN=bp().length, bpFirst=bp()[0].textContent; click([...bp()[0].querySelectorAll("button")].find(b=>b.textContent==="Skip")); await sleep(50);
+  a.ok(/stay in Boost > Your boosts/.test($("#picks").textContent)&&!bp().some(c=>c.textContent===bpFirst),"boost skip hides that bet on Picks");
+  a.ok(bp().some(c=>/30% parlay boost/.test(c.textContent)&&c.textContent!==bpFirst),"next best bet for the skipped boost shows");
   click([...$("#picks").querySelectorAll("button")].find(b=>b.textContent==="Show skipped")); await sleep(50);
   a.ok(bp().length===bpN,"show skipped");
   const rs=$("#p-rule"); rs.value="boosts"; rs.dispatchEvent(new w.Event("change")); await sleep(50);
