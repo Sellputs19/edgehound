@@ -178,7 +178,7 @@ tr.mine td{background:var(--tint);font-weight:600}
 .chverd{font-size:13.5px;line-height:1.45;margin:6px 0 2px}
 .chtip{position:absolute;top:0;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12.5px;line-height:1.4;padding:6px 10px;border-radius:9px;white-space:nowrap;transform:translateX(-50%);font-variant-numeric:tabular-nums;z-index:2;box-shadow:0 2px 8px rgba(0,0,0,.25)}
 .chtip b{font-weight:650}
-.chseg{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}.chseg .chip{min-height:36px;padding:0 12px}
+.chseg{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}.stseg{margin:2px 0 4px}.chseg.stseg .chip{flex:1;min-width:0;padding:0 6px}.stmore{margin-top:18px}.chseg .chip{min-height:36px;padding:0 12px}
 .chrows{display:grid;gap:10px}
 .chrow{display:grid;grid-template-columns:minmax(0,7.5em) minmax(0,1fr) auto;align-items:center;gap:10px;font-size:13.5px}
 .chrow .k{line-height:1.2}
@@ -2099,7 +2099,6 @@ function ccGapText(r){
 }
 function renderCharts(){
   const box=$("#chartsview"); if(!box) return; box.textContent=""; if(chRO) chRO.disconnect();
-  box.append(el("h2",null,"Charts"));
   box.append(chChips(CH_FRAMES,chFrame,k=>{ chFrame=k; store.set("chFrame",k); renderCharts(); }));
   const today=Math.floor(azSerial(Date.now())), from=chFrom(chFrame,today), sinceTxt=chFrame==="all"?"":" in this time frame";
   // 1. real profit vs what CLV says
@@ -2163,11 +2162,32 @@ function renderCharts(){
         if(gw){ const ch=g.gap-gw.gap; t+=" A week earlier it was "+(gw.gap>=0?"+":"-")+Math.abs(gw.gap).toFixed(1)+", so the gap is "+(Math.abs(ch)<0.3?"about the same.":ch>0?"growing.":"shrinking."); }
         c.append(el("p","chverd",t)); } } }
 }
+// Stats is split into sections so each is a short scroll on a phone; a chip row picks one, kept on this phone (Kyle, Dec 23)
+const STATS_SECS=[["over","Overview"],["money","Money"],["charts","Charts"],["timing","Timing"]];
+let statsSec=store.get("statsSec","over");
+function statsSecBar(box){
+  const r=el("div","chseg stseg"); r.setAttribute("aria-label","Stats section");
+  STATS_SECS.forEach(([k,t])=>{ const b=el("button","chip",t); b.type="button"; b.id="st-sec-"+k; b.setAttribute("aria-pressed",String(statsSec===k));
+    b.onclick=()=>{ if(statsSec===k) return; statsSec=k; store.set("statsSec",k); renderStatsView();
+      const v=$("#statsview"), n=$("#st-sec-"+k); if(n) n.focus({preventScroll:true});
+      if(v){ const top=v.getBoundingClientRect().top+window.scrollY-70; if(window.scrollY>top) window.scrollTo(0,Math.max(0,top)); } };
+    r.append(b); });
+  box.append(r);
+}
 function renderStatsView(){
   const box=$("#statsview"); box.textContent="";
   if(statsErr&&!dash){ box.append(el("p","empty",statsErr)); return; }
   if(!dash||!edge){ box.append(el("p","empty","Loading stats…")); return; }
-  const m=re=>metric(dash,re), big=el("div","big");
+  if(!STATS_SECS.some(x=>x[0]===statsSec)) statsSec="over";
+  statsSecBar(box);
+  const m=re=>metric(dash,re);
+  if(statsSec==="over") statsOverview(box,m);
+  else if(statsSec==="money") statsMoney(box,m);
+  else if(statsSec==="charts"){ const cb=el("div"); cb.id="chartsview"; box.append(cb); renderCharts(); }
+  else { const tb=el("div"); tb.id="timing"; box.append(tb); renderTiming(); }
+}
+function statsOverview(box, m){
+  const big=el("div","big");
   const card=(label,val,small,cls)=>{ const d=el("div"); d.append(el("small",null,label), el("b",cls||null,val||"–")); if(small) d.append(el("small",null,small)); big.append(d); };
   const bank=m(/^Total Bankroll/), net=m(/^Net Profit/), tp=m(/^Today's P\/L \(\$\)/), tu=m(/^Today's P\/L \(units\)/);
   const w=m(/^Wins today/), l=m(/^Losses today/), pend=m(/^Still pending today/), ob=m(/^Open Bets$/), risk=m(/^Open Bets At Risk/);
@@ -2177,10 +2197,8 @@ function renderStatsView(){
   card("Today",tp&&tp.value,(w&&l?w.value+"-"+l.value:"")+(pend&&+pend.value?", "+pend.value+" pending":"")+(tu?" · "+tu.value+"u":""),sign(tp&&tp.value));
   fitTiles(big); box.append(big);
   const bu=m(/^Bonus bets used \(\$\)/), bc=m(/^Bonus bets used \(count\)/);
-  if(bu&&num(bu.value)>0) box.append(el("p","sub","Bonus bets used: "+bu.value+(bc?" on "+bc.value+(bc.value==="1"?" bet":" bets"):"")+". Profit counts only the cash part of a stake you lose, and a win pays only the winnings on the bonus part."));
-  { const bb=el("div"); bb.id="bonusview"; box.append(bb); renderBonus(); }
-  if(dash.health.length){ const h=el("div","health"); dash.health.forEach(x=>h.append(el("span",x.status&&x.status!=="OK"?"bad":null,x.job+": "+(x.status||"?")+(x.last?" · "+x.last:"")))); box.append(h); }
-  { const cb=el("div"); cb.id="chartsview"; box.append(cb); renderCharts(); }
+  if(bu&&num(bu.value)>0) box.append(el("p","sub","Bonus bets used: "+bu.value+(bc?" on "+bc.value+(bc.value==="1"?" bet":" bets"):"")+". Profit counts only the cash part of a stake you lose, and a win pays only the winnings on the bonus part. What's left at each book is under Money."));
+  if(dash.health.length){ box.append(el("h2",null,"Run health")); const h=el("div","health"); dash.health.forEach(x=>h.append(el("span",x.status&&x.status!=="OK"?"bad":null,x.job+": "+(x.status||"?")+(x.last?" · "+x.last:"")))); box.append(h); }
   const since=edge.since||"?", which=edge.which||"All";
   box.append(el("h2",null,"Your edge"));
   box.append(el("p","sub","Every scan pick graded as a flat 1-unit bet, counting "+which.toLowerCase()+" picks logged since "+since+" (set on your Edge tab). Avg CLV and beat close are the steadiest signs."));
@@ -2188,13 +2206,18 @@ function renderStatsView(){
   if(edge.sections["By rule"]){ box.append(el("h2",null,"By rule")); box.append(el("p","sub","Your alerts now follow Rule B (all bet types), with soccer moneylines up to +300 and no theScore. Highlighted: the rule you picked on the Picks tab."));
     box.append(tableOf(edge.sections["By rule"],[["Rule","label"],["Picks","graded"],["Avg CLV","clv",1],["Units","units",1],["ROI","roi",1]],r=>new RegExp("^Rule "+(rule==="tg"?"B":rule)+"\\b").test(r.label))); }
   if(edge.sections["By sport"]){ const d=el("details"); d.append(el("summary",null,"By sport")); d.append(tableOf(edge.sections["By sport"],[["Sport","label"],["Picks","graded"],["Avg CLV","clv",1],["Units","units",1],["ROI","roi",1]])); box.append(d); }
+  box.append(el("p","mu stmore","Charts and the edge timing map are under Charts and Timing above."));
+}
+function statsMoney(box, m){
   if(dash.moves.length) planView(box, m);
-  { const tb=el("div"); tb.id="timing"; box.append(tb); renderTiming(); }
-  if(dash.moves.length){ const d=el("details"), now=Date.now(), rows=cashRows(dash,now); d.append(el("summary",null,"Cash per book"));
-    d.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. Hard Rock"+(hiddenBook("theScore Bet",now)?" and theScore are":" is")+" off, so they show only while they still hold cash. Total counts the books shown."));
+  else box.append(el("p","sub","Your Dashboard's cash per book table has no rows yet, so there's no transfer plan."));
+  if(dash.moves.length){ const now=Date.now(), rows=cashRows(dash,now);
+    box.append(el("h2",null,"Cash per book"));
+    box.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. Hard Rock"+(hiddenBook("theScore Bet",now)?" and theScore are":" is")+" off, so they show only while they still hold cash. Total counts the books shown."));
     const hasGap=rows.some(r=>r.gap);   // Gap = what the book's own app says (typed on the Settings tab) minus what the tracker expects
-    if(hasGap) d.append(el("p","sub","Gap is what you typed on the Settings tab as each book's real balance, minus what your tracker expects. Anything but $0 means a bet, bonus or transfer is missing or typed wrong."));
-    d.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]].concat(hasGap?[["Gap","gap",1]]:[]),r=>r.total)); box.append(d); }
+    if(hasGap) box.append(el("p","sub","Gap is what you typed on the Settings tab as each book's real balance, minus what your tracker expects. Anything but $0 means a bet, bonus or transfer is missing or typed wrong."));
+    box.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]].concat(hasGap?[["Gap","gap",1]]:[]),r=>r.total)); }
+  { const bb=el("div"); bb.id="bonusview"; box.append(bb); renderBonus(); }
 }
 
 // ---- Bonus bets by book: what you got (Bonus_Bets tab) against the bonus part of your stakes on Wagers ----
