@@ -149,11 +149,11 @@
     var row = [devId(), devName(), j.endpoint || "", j.keys.p256dh || "", j.keys.auth || "", azNow(), status];
     var id = "push-" + devId() + "-" + Date.now();
     try {
-      var r = await post(conn, "tx", { id: id, ensure: { sheet: PUSH_TAB, header: PUSH_HEADER },
+      var r = await post(conn, "tx", { spreadsheetId: SHEET_ID, id: id, ensure: { sheet: PUSH_TAB, header: PUSH_HEADER },
         find: { range: PUSH_TAB + "!A2:A60", first: 2, match: [[0, devId()]] },
         writes: [{ range: PUSH_TAB + "!A{f}:G{f}", values: [row], optional: true }] });
       if (r.found == null) {
-        await post(conn, "tx", { id: id + "a", append: { range: PUSH_TAB + "!A2:A60", first: 2, max: 60, full: "the Push_Subs tab is full." },
+        await post(conn, "tx", { spreadsheetId: SHEET_ID, id: id + "a", append: { range: PUSH_TAB + "!A2:A60", first: 2, max: 60, full: "the Push_Subs tab is full." },
           writes: [{ range: PUSH_TAB + "!A{r}:G{r}", values: [row] }] });
       }
     } catch (e) {
