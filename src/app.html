@@ -318,13 +318,21 @@ const RULES = {
 const SPORT = {nba:"NBA",ncaab:"NCAA Basketball",nfl:"NFL",ncaaf:"NCAA Football",nhl:"NHL",epl:"EPL",mls:"MLS",ahl:"AHL",euroleague:"Euroleague",mlb:"MLB"};
 const SOCCER = ["laliga","bundes","seriea","ligue1","ucl","uel","ered","champ","uecl","unl","euroq"];
 const TAG = {nba:"NBA",ncaab:"NCAAB",nfl:"NFL",ncaaf:"NCAAF",nhl:"NHL",epl:"EPL",mls:"MLS",ahl:"AHL",euroleague:"Euroleague",laliga:"La Liga",bundes:"Bundesliga",seriea:"Serie A",ligue1:"Ligue 1",ucl:"UCL",uel:"UEL",ered:"Eredivisie",champ:"Championship",uecl:"UECL",unl:"Nations League",euroq:"Euro Qual"};
-const BOOKS = ["Fanduel","Draftkings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet","Hard Rock Bet"];
-const SPORTS = ["NFL","NCAA Football","NBA","NCAA Basketball","NHL","AHL","EPL","MLS","Soccer","Euroleague","MLB","Other"];
-const MARKETS = ["Moneyline","Spread","Total","Parlay","Prop","Other"];
+// Books, sports and bet types come from the sheet's Settings tab (Dec 24 2026 rebuild: one list the dropdowns, the Dashboard and this app share).
+// These are the fallbacks until the tab is read. FanDuel and DraftKings are spelled the way the scan spells them since the rebuild.
+let BOOKS = ["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet","Hard Rock Bet"];
+let SPORTS = ["NFL","NCAA Football","NBA","NCAA Basketball","NHL","AHL","MLB","EPL","MLS","La Liga","Bundesliga","Serie A","Ligue 1","UCL","UEL","Eredivisie","Championship","UECL","Soccer","Euroleague","Other"];
+let MARKETS = ["Moneyline","Spread","Total","Parlay","Prop","Other"];
+// Settings!A3:K40: Book (A), Sport / league (G), Bet type (I), each a list under its header row
+function parseSettings(v){
+  const col=(i,head)=>{ const out=[]; let on=false; (v||[]).forEach(r=>{ const t=r&&r[i]!=null?String(r[i]).trim():""; if(!on){ if(t===head) on=true; return; } if(t&&!out.includes(t)) out.push(t); }); return out; };
+  return {books:col(0,"Book"), sports:col(6,"Sport / league"), markets:col(8,"Bet type")};
+}
+function applySettings(st){ if(!st) return; if(st.books.length) BOOKS=st.books; if(st.sports.length) SPORTS=st.sports; if(st.markets.length) MARKETS=st.markets; }
 
 function num(x){ if(x===""||x==null) return null; const n=Number(String(x).replace(/[$,%\s]/g,"")); return isFinite(n)?n:null; }
-function wagerBook(b){ b=String(b||"").trim(); if(/^fanduel$/i.test(b)) return "Fanduel"; if(/^draftkings$/i.test(b)) return "Draftkings"; const m=BOOKS.find(x=>x.toLowerCase()===b.toLowerCase()); return m||b; }
-function wagerSport(s){ s=String(s||"").toLowerCase(); if(SPORT[s]) return SPORT[s]; if(SOCCER.includes(s)) return "Soccer"; return "Other"; }
+function wagerBook(b){ b=String(b||"").trim(); const m=BOOKS.find(x=>x.toLowerCase()===b.toLowerCase()); return m||b; }
+function wagerSport(s){ s=String(s||"").toLowerCase(); if(SPORT[s]) return SPORT[s]; if(SOCCER.includes(s)){ const t=TAG[s]; return t&&SPORTS.includes(t)?t:"Soccer"; } return "Other"; }   // a league on the Settings list (La Liga, UCL...) is logged by name, the rest as Soccer
 function tag(s){ return TAG[String(s).toLowerCase()]||String(s).toUpperCase(); }
 function amer(p){ return p==null?"":(p>0?"+"+p:String(p)); }
 function toDec(a){ return a>0?1+a/100:1+100/Math.abs(a); }
@@ -857,7 +865,7 @@ function parseDashboard(v){
   const out={metrics:{},books:[],health:[],moves:[]};
   v=v||[];
   v.forEach(r=>{ const k=cell(r,4); if(k&&cell(r,5)!=="") out.metrics[k]=cell(r,5); });
-  for(let i=2;i<v.length;i++){ const a=cell(v[i],0); if(!a||/^Total Bankroll/.test(a)) break; out.books.push({book:a,bal:cell(v[i],1),pct:cell(v[i],2)}); }
+  for(let i=2;i<v.length;i++){ const a=cell(v[i],0); if(!a||/^Total Bankroll/.test(a)) break; out.books.push({book:a,bal:cell(v[i],1),pct:cell(v[i],2),gap:cell(v[i],3)}); }
   for(let i=2;i<v.length;i++){ const h=cell(v[i],7); if(!h||/^ODDS API/i.test(h)) break; out.health.push({job:h,last:cell(v[i],8),ago:cell(v[i],9),status:cell(v[i],10)}); }
   const hi=v.findIndex(r=>cell(r,4)==="Book"&&cell(r,5)==="Picks");
   if(hi>=0) for(let i=hi+1;i<v.length;i++){ const b=cell(v[i],4); if(!b||b==="Total") break; out.moves.push({book:b,picks:cell(v[i],5),target:cell(v[i],7),cash:cell(v[i],8),open:cell(v[i],9),move:cell(v[i],10),days:cell(v[i],11)}); }
@@ -1148,6 +1156,7 @@ function applyData(d, fromPhone){
   if(d.cf){ cf=parseCashflow(d.cf,2); cfErr=""; } else cfErr=er.cf||cfErr;
   if(d.bonus){ bonusCr=parseBonusCredits(d.bonus,2); bonusErr=""; } else { bonusErr=er.bonus||bonusErr; }
   if(d.circa) circa=parseCirca(d.circa);
+  if(d.settings) applySettings(parseSettings(d.settings));
   fresh={at:d.at||Date.now(), phone:!!fromPhone};
 }
 async function load(){
@@ -1155,11 +1164,11 @@ async function load(){
   try{
     const opt=r=>get(r).then(v=>({v}),e=>({e}));
     // asked for together, so EdgeHound sends them to your script as one request
-    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Circa_Check!A2:J3000");
-    const [scan,colA]=await Promise.all([get("Sharp_Scan!A2:X250"),get("Wagers!A1:A1000")]);
+    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Circa_Check!A2:J3000"), stP=opt("Settings!A3:K40");
+    const [scan,colA]=await Promise.all([get("Sharp_Scan!A2:X250"),get("Wagers!A1:A5000")]);
     const lr=lastFilledRow(colA), wv=await get(`Wagers!A2:AC${lr}`);
-    const [d,e,sk,sch,c,bn,cc]=await Promise.all([dP,eP,skP,schP,cfP,bnP,ccP]);
-    const data={at:Date.now(), scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null, circa:cc.v||null,
+    const [d,e,sk,sch,c,bn,cc,stg]=await Promise.all([dP,eP,skP,schP,cfP,bnP,ccP,stP]);
+    const data={at:Date.now(), scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null, circa:cc.v||null, settings:stg.v||null,
       errs:{stats:d.e||e.e?errText(d.e||e.e):"", sched:sch.e?errText(sch.e):"", cf:c.e?errText(c.e):"", bonus:bn.e?errText(bn.e):""}};
     applyData(data,false); loadErr=""; loading=false;
     { const m=$("#status .msg"); if(m&&!m.classList.contains("good")) status(""); }
@@ -1501,7 +1510,7 @@ function betTx(o,p,second){
   if(p) writes.push({range:"Wagers!U{r}:W{r}",values:[[o.scanBook,o.scanLine,o.scanPrice]]});
   if(o.startSerial!==""&&o.startSerial!=null) writes.push({range:"Wagers!Y{r}",values:[[o.startSerial]]});
   if(p) writes.push({range:"Wagers!X{r}",formulas:[[fillFormula("{r}")]]});
-  const tx={append:{range:"Wagers!A1:A1000",first:1,max:999,full:"Wagers is full past row 999; add rows with formulas there first."}, writes, readBack:["Wagers!E{r}:F{r}"]};
+  const tx={append:{range:"Wagers!A1:A5000",first:1,max:5000,full:"Wagers is full past row 5000; add rows at the bottom of Wagers first."}, writes, readBack:["Wagers!E{r}:F{r}"]};
   if(p){ tx.find={range:"Sharp_Scan!A2:X400",first:2,match:[[SC.event,p.event],[SC.sel,p.sel],[SC.book,p.book],[SC.market,p.market]]};   // the scan re-sorts the tab every run
     writes.push({range:`Sharp_Scan!${second?"X":"T"}{f}`,values:[[true]],optional:true}); }
   return tx;
@@ -1817,7 +1826,7 @@ $("#addform").elements.matchup.addEventListener("input",()=>{ if(addKind==="sgp"
 function renderAdd(){
   const f=$("#addform");
   if(!f.querySelector(".sgn")){ addSign(f.elements.odds); addSign(f.elements.line); }
-  const fill=(n,list)=>{const s=f.elements[n]; if(s.options.length) return; list.forEach(x=>{const o=el("option",null,x);o.value=x;s.append(o);});};
+  const fill=(n,list)=>{const s=f.elements[n]; if([...s.options].map(o=>o.value).join("|")===list.join("|")) return; const was=s.value; s.textContent=""; list.forEach(x=>{const o=el("option",null,x);o.value=x;s.append(o);}); if(was&&list.includes(was)) s.value=was;};
   fill("book",BOOKS); fill("sport",SPORTS); fill("market",MARKETS);
   if(!f.elements.stake.value) f.elements.stake.value=unit;
   if(!$("#a-kind").children.length) setKind(addKind);
@@ -1856,13 +1865,13 @@ function azDay(ms){ return new Date(ms+AZ_OFFSET_H*3600e3).toISOString().slice(0
 function hiddenBook(name, nowMs){ const k=bookKey(name), d=azDay(nowMs); return HIDE_BOOKS.some(h=>h.key===k&&(!h.from||d>=h.from)); }
 // the Dashboard shows whole dollars, so cash comes from the Bankroll balances (cents) and Move = target - cash - open bets, as the sheet works it
 function cashRows(d, nowMs){
-  const bal={}; (d.books||[]).forEach(b=>{ bal[bookKey(b.book)]=num(b.bal); });
+  const bal={}, gap={}; (d.books||[]).forEach(b=>{ bal[bookKey(b.book)]=num(b.bal); if(num(b.gap)!=null) gap[bookKey(b.book)]=num(b.gap); });
   const rows=[], t={cash:0,target:0,move:0}, mv=n=>(n>0?"+":"")+usd(n);
   (d.moves||[]).forEach(m=>{ if(hiddenBook(m.book,nowMs)&&!((bal[bookKey(m.book)]??num(m.cash))>0)) return;
     const k=bookKey(m.book), cash=bal[k]!=null?bal[k]:num(m.cash), target=num(m.target)||0, open=num(m.open)||0;
     const move=cash!=null?Math.round((target-cash-open)*100)/100:num(m.move);
     t.cash+=cash||0; t.target+=target; t.move+=move||0;
-    rows.push({book:m.book, cash:cash!=null?usd(cash):m.cash, target:usd(target), move:move!=null?mv(move):m.move, days:m.days}); });
+    rows.push({book:m.book, cash:cash!=null?usd(cash):m.cash, target:usd(target), move:move!=null?mv(move):m.move, days:m.days, gap:gap[k]!=null?(gap[k]>0?"+":"")+usd(gap[k]):""}); });
   rows.push({book:"Total", cash:usd(t.cash), target:usd(t.target), move:mv(Math.round(t.move*100)/100), days:"", total:true});
   return rows;
 }
@@ -2157,7 +2166,9 @@ function renderStatsView(){
   { const tb=el("div"); tb.id="timing"; box.append(tb); renderTiming(); }
   if(dash.moves.length){ const d=el("details"), now=Date.now(), rows=cashRows(dash,now); d.append(el("summary",null,"Cash per book"));
     d.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. Hard Rock"+(hiddenBook("theScore Bet",now)?" and theScore are":" is")+" off, so they show only while they still hold cash. Total counts the books shown."));
-    d.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]],r=>r.total)); box.append(d); }
+    const hasGap=rows.some(r=>r.gap);   // Gap = what the book's own app says (typed on the Settings tab) minus what the tracker expects
+    if(hasGap) d.append(el("p","sub","Gap is what you typed on the Settings tab as each book's real balance, minus what your tracker expects. Anything but $0 means a bet, bonus or transfer is missing or typed wrong."));
+    d.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]].concat(hasGap?[["Gap","gap",1]]:[]),r=>r.total)); box.append(d); }
 }
 
 // ---- Bonus bets by book: what you got (Bonus_Bets tab) against the bonus part of your stakes on Wagers ----
