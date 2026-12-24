@@ -1295,11 +1295,13 @@ function renderRules(){
   setEhRule(rule);
   const lab=el("label",null,"Show picks"), s=el("select"); s.id="p-rule"; lab.style.width="100%";
   Object.keys(RULES).forEach(k=>{const o=el("option",null,RULES[k].name+(/^[A-D]$/.test(k)?" ("+RULES[k].note+")":"")); o.value=k; s.append(o);});
-  s.value=rule; s.onchange=()=>{rule=s.value; store.set("rule",rule); openForm=null; renderAll(); const n=$("#p-rule"); if(n) n.focus();};
+  { const o=el("option",null,"Boost bets (parlays and boosted singles)"); o.value="boosts"; s.append(o); }
+  s.value=pbPicksOnly?"boosts":rule; s.onchange=()=>{ if(s.value==="boosts") pbPicksOnly=true; else { pbPicksOnly=false; rule=s.value; store.set("rule",rule); } store.set("pickBoosts",pbPicksOnly); openForm=null; renderAll(); const n=$("#p-rule"); if(n) n.focus();};
   lab.append(s); b.append(lab);
   { const sr=el("div","chseg"); [["value","Best value first"],["time","Starting soonest"]].forEach(([k,t])=>{ const c=el("button","chip",t); c.type="button"; c.setAttribute("aria-pressed",String(pickSort===k));
       c.onclick=()=>{ pickSort=k; store.set("pickSort",k); renderRules(); renderPicks(); }; sr.append(c); }); b.append(sr); }
-  b.append(el("div","rulenote",RULES[rule].note.charAt(0).toUpperCase()+RULES[rule].note.slice(1)+". Only games that haven't started."+(bankroll?" Bet = half Kelly on your $"+Math.round(bankroll).toLocaleString("en-US")+" bankroll, max $"+maxBet+".":"")));
+  if(pbPicksOnly){ b.append(el("div","rulenote","Your open boosts with a bet worth "+BARS.parlayMin+"%+ in expected value, the same ones your phone alerts. Skip hides one here only; the boost stays in Boost > Your boosts.")); return; }
+  b.append(el("div","rulenote",RULES[rule].note.charAt(0).toUpperCase()+RULES[rule].note.slice(1)+(rule==="tg"?", plus boost bets worth "+BARS.parlayMin+"%+":"")+". Only games that haven't started."+(bankroll?" Bet = half Kelly on your $"+Math.round(bankroll).toLocaleString("en-US")+" bankroll, max $"+maxBet+".":"")));
   const nowMs=Date.now(), hid=picks.filter(p=>p.startMs&&p.startMs>nowMs&&!p.result&&p.price!=null&&pickHidden(p)&&!via2(p)).length;
   b.append(el("div","rulenote","theScore and Hard Rock picks are hidden here"+(hid?" ("+hid+" open now)":"")+", unless the 2nd book still has enough edge, then the pick shows at that book. The scan still logs them, so Stats and the Edge tab keep tracking them."));
 }
@@ -1312,6 +1314,7 @@ function sortPicks(list){ const now=Date.now(), gone=p=>{ const t=liveTag(p,now)
 function renderPicks(){
   setEhRule(rule);
   const box=$("#picks"); box.textContent="";
+  if(pbPicksOnly){ pbPicksSection(box,true); return; }
   const list=upcoming(picks,rule,Date.now());
   if(focusPick){   // opened from a phone alert: make sure that pick shows, even when your rule leaves it out
     const f=picks.find(isFocus);
@@ -1322,6 +1325,7 @@ function renderPicks(){
   }
   if(!list.length) box.append(pickEmpty());
   else sortPicks(list).forEach(p=>box.append(pickCard(p)));
+  if(rule==="tg") pbPicksSection(box,false);   // boost bets are alerted too, so they show with your Telegram alerts
   const fc=box.querySelector(".card.focus");
   if(fc&&!focusDone){ focusDone=true; setTimeout(()=>fc.scrollIntoView({block:"center",behavior:"smooth"}),60); }
 }
@@ -2550,7 +2554,7 @@ const boostSaved=store.get("boost",{});
 async function boostLoadPin(force){
   if(boostPinBusy||!mcp||(boostPinRows&&!force)) return; boostPinBusy=true; boostPinErr="";
   try{ boostPinRows=boostPinParse(await get("Pinnacle_Lines!A2:X1500")); }catch(e){ boostPinErr=errText(e); }
-  boostPinBusy=false; boostSearch();
+  boostPinBusy=false; boostSearch(); pbPicksRefresh();
 }
 function bInp(id,lbl,v,signed,cls){ const l=inp(lbl,v==null?"":String(v),"decimal",signed); l.querySelector("input").id=id; if(cls) l.classList.add(cls); return l; }
 function bSel(id,lbl,opts,cur,cls){ const l=el("label",cls||null,lbl), s=el("select"); s.id=id; opts.forEach(([v,t])=>{const o=el("option",null,t); o.value=v; s.append(o);}); s.value=cur; l.append(s); return l; }
@@ -2639,7 +2643,7 @@ async function pbLoad(force){
   if(pbBusy||!mcp||(!force&&pbRows&&Date.now()-pbAt<3*60e3)) return; pbBusy=true; pbErr=""; renderPB();
   try{ const [rows,props]=await Promise.all([get(PB_TAB+"!A2:T200"),get("Props_Lines!A2:Q3000").catch(()=>[])]); pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbAt=Date.now(); }
   catch(e){ pbErr=errText(e); }
-  pbBusy=false; boostLoadPin(true).then(()=>renderPB());
+  pbBusy=false; boostLoadPin(true).then(()=>{ renderPB(); pbPicksRefresh(); });
   renderPB();
 }
 function pbLegText(x){ return (x.prop?x.sel:plLegText({sel:cleanSel(x.sel,x.market),market:x.market,line:x.market==="Spread"?ownLine({market:x.market,sel:x.sel,line:x.line,side:x.side}):x.line}))+" "+amer(x.us); }
@@ -2667,6 +2671,52 @@ function renderPB(){
   else box.append(pbAddForm());
   box.append(pbBonusCard(legs,now));
 }
+// ---- Boost bets on the Picks tab (Dec 24 2026, Kyle: "add the boosts to the picks tab", a filter option to view parlays, Skip removes it from
+// that list but it stays in Your boosts, and they show in My Telegram alerts too). A boost bet here = an open boost whose best bet right now
+// clears the boost alert bar (BARS.parlayMin), the same test the scan's alert uses. Skips are kept on this phone only, per boost.
+let pbPicksOnly=!!store.get("pickBoosts",false), pbSkips=store.get("pbSkips",{}), pbPicksWant=false;
+function pbSkipKey(b){ return [bookKey(b.book),b.row,b.expires,b.boost,b.kind].join("|"); }
+function pbPickList(now){
+  if(!pbRows) return null;
+  const open=pbRows.filter(b=>pbIsOpen(b,now)), legs=pbAllLegs(), keep={};
+  open.forEach(b=>{ const k=pbSkipKey(b); if(pbSkips[k]) keep[k]=pbSkips[k]; });
+  if(Object.keys(keep).length!==Object.keys(pbSkips).length){ pbSkips=keep; store.set("pbSkips",pbSkips); }   // forget skips of boosts that are used, removed or expired
+  const out=[]; if(!legs.length) return {list:out, skipped:0, open:open.length, noLines:true};
+  let skipped=0;
+  open.forEach(b=>{ const best=pbBest(b,legs,now); if(!best||!(best.ev*100>=BARS.parlayMin)) return;
+    if(pbSkips[pbSkipKey(b)]){ skipped++; return; }
+    out.push({b, best, stake:pbStake(best.ev,best.pay,b.maxBet)}); });
+  out.sort((x,y)=>(x.b.expMs||Infinity)-(y.b.expMs||Infinity)||y.best.ev-x.best.ev);
+  return {list:out, skipped, open:open.length};
+}
+function pbPicksSection(box, only){
+  const now=Date.now();
+  if(!pbRows||!boostPinRows){ pbPicksWant=true; if(!pbRows) pbLoad(); else boostLoadPin(); if(only) box.append(el("p","empty",pbErr||boostPinErr||"Loading your boosts…")); return; }
+  const r=pbPickList(now);
+  if(!only&&!r.list.length&&!r.skipped) return;
+  if(!only) box.append(el("h2",null,"Boost bets"));
+  if(!r.list.length){
+    box.append(el("p","empty",!r.open?"No open boosts. Add the ones your books give you under Boost > Your boosts.":r.noLines?"Lines for pricing your boosts aren't loaded yet. Tap Refresh prices on the Boost tab.":"None of your "+r.open+" open "+(r.open===1?"boost has":"boosts have")+" a bet worth "+BARS.parlayMin+"%+ right now. Each scan checks again."));
+  } else r.list.forEach(x=>box.append(pbPickCard(x)));
+  if(r.skipped){ const n=el("div","mu"); n.append(r.skipped+" skipped boost "+(r.skipped===1?"bet is":"bets are")+" hidden here; "+(r.skipped===1?"it's":"they're")+" still in Boost > Your boosts. ");
+    const u=el("button","chip","Show skipped"); u.type="button"; u.onclick=()=>{ pbSkips={}; store.set("pbSkips",pbSkips); renderPicks(); }; n.append(u); box.append(n); }
+}
+function pbPickCard(x){
+  const b=x.b, best=x.best, c=el("div","card pbpick");
+  c.append(el("div","top",(best.legs.length>1?best.legs.length+"-leg parlay":"Boosted single")+" · "+b.book));
+  c.append(el("div","sel",pbHead(b)));
+  c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.note?" · "+b.note:"")));
+  const l=el("div"); best.legs.forEach(g=>l.append(el("div",null,(best.legs.length>1?"• ":"")+pbLegText(g)+(g.prop?"":" ("+g.matchup+")")))); c.append(l);
+  c.append(el("div","ok",(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(x.stake?" · bet $"+x.stake:"")));
+  const r=el("div","row"), lg=el("button","btn","Log this bet"), sk=el("button","btn alt","Skip");
+  lg.type=sk.type="button";
+  lg.onclick=()=>{ pbLog={row:b.row, best, stake:x.stake}; pbMsg=""; showView("boost"); renderBoost(); renderPB();
+    const f=$("#pbview form.log"); if(f&&f.scrollIntoView) setTimeout(()=>f.scrollIntoView({block:"center",behavior:"smooth"}),60); };
+  sk.onclick=()=>{ pbSkips[pbSkipKey(b)]=Date.now(); store.set("pbSkips",pbSkips); renderPicks(); };
+  r.append(lg,sk); c.append(r);
+  return c;
+}
+function pbPicksRefresh(){ if(pbPicksWant&&(pbPicksOnly||rule==="tg")&&pbRows&&boostPinRows){ pbPicksWant=false; renderRules(); renderPicks(); } }
 function pbCard(b, legs, now){
   const c=el("div","card"); c.append(el("div","sel",pbHead(b)));
   c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.sports?" · "+b.sports:"")+(b.bets!=="both"?" · "+(b.bets.startsWith("prop")?"props only":"game lines only"):"")+(b.note?" · "+b.note:"")));

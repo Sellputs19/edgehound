@@ -42,7 +42,17 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   a.ok(!cards.some(c=>/T4 home/.test(c)),"spread under 2.5% hidden");
   a.ok(cards.some(c=>/T5 home/.test(c)&&/gone by the/.test(c)),"pick 5 gone tag");
   a.ok(cards.some(c=>/T1 home/.test(c)&&/still there at the/.test(c)),"pick 1 still there");
-  a.ok(/gone/.test(d.querySelector("#picks .card:last-child").className),"gone sinks to bottom");
+  a.ok(/gone/.test([...d.querySelectorAll("#picks .card:not(.pbpick)")].pop().className),"gone sinks to bottom");
+  // boost bets show with My Telegram alerts (Dec 24 2026); Skip hides one on Picks only, and the Boost bets view lists them alone
+  const bp=()=>[...d.querySelectorAll("#picks .card.pbpick")];
+  a.ok(bp().length>=1&&/boosted/.test(bp()[0].textContent),"boost bet under My Telegram alerts");
+  const bpN=bp().length; click([...bp()[0].querySelectorAll("button")].find(b=>b.textContent==="Skip")); await sleep(50);
+  a.ok(bp().length===bpN-1&&/still in Boost > Your boosts/.test($("#picks").textContent),"boost skip hides it on Picks");
+  click([...$("#picks").querySelectorAll("button")].find(b=>b.textContent==="Show skipped")); await sleep(50);
+  a.ok(bp().length===bpN,"show skipped");
+  const rs=$("#p-rule"); rs.value="boosts"; rs.dispatchEvent(new w.Event("change")); await sleep(50);
+  a.ok(bp().length===bpN&&!d.querySelector("#picks .card:not(.pbpick)"),"Boost bets view");
+  rs.value="tg"; rs.dispatchEvent(new w.Event("change")); await sleep(50);
   a.ok(/Best value first/.test($("#rules").textContent),"sort chips");
   // limit caps Bally pick? pick5 Bally spread -108 edge 2.8 ; limit is NCAAB Bally win 14.5 -> stake cap floor(14.5/0.926)=15
   const c5=[...d.querySelectorAll("#picks .card")].find(c=>/T5 home/.test(c.textContent)); console.log("C5:",c5.textContent.slice(0,260));
