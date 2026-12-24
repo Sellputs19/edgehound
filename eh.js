@@ -114,6 +114,122 @@
     }
   };
 
+  // ---- Phone alerts (Web Push) ----
+  // The scan (scan.py push_alerts) sends one notification per new pick, the same picks as Telegram, to every device listed in the
+  // hidden Push_Subs tab. This part turns alerts on or off on this device and keeps its sign-up current. The scan writes the public
+  // "alert key" in Push_Subs!J2; the sign-up (endpoint and its two public keys) goes in the device's row. Nothing secret is stored.
+  var PUSH_TAB = "Push_Subs", DEV = "eh.dev", PUSHED = "eh.push";
+  var PUSH_HEADER = ["Device", "Name", "Endpoint", "p256dh", "auth", "Turned on", "Status", "Last result"];
+  function pushOk() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+  function devId() {
+    var d = null; try { d = localStorage.getItem(DEV); } catch (e) {}
+    if (!d) { d = "d" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); try { localStorage.setItem(DEV, d); } catch (e) {} }
+    return d;
+  }
+  function devName() { var ua = navigator.userAgent || ""; return /Mobile/.test(ua) ? "Phone" : /Android/.test(ua) ? "Tablet" : "Computer"; }
+  function pushState() { try { return JSON.parse(localStorage.getItem(PUSHED) || "null"); } catch (e) { return null; } }
+  function b64u(buf) { var s = "", b = new Uint8Array(buf); for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+  function unb64u(t) { var s = atob(t.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((t.length + 3) % 4)), b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
+  function keyOf(sub) { var k = sub && sub.options && sub.options.applicationServerKey; return k ? b64u(k) : ""; }
+  function azNow() { return new Date().toLocaleString("en-US", { timeZone: "America/Phoenix", month: "numeric", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }); }
+  async function alertKey() {
+    var p;
+    try { p = await post(conn, "get_values", { spreadsheetId: SHEET_ID, range: PUSH_TAB + "!J2" }); }
+    catch (e) {
+      if (e && e.code === "offline") throw e;
+      throw { message: "your scan hasn't set up alerts yet. It does that on its next run: on the Scans view tap Run a scan now, wait for it to finish, then tap Turn on alerts again." };
+    }
+    var k = String(((p.values || [])[0] || [])[0] || "").trim();
+    if (!/^[A-Za-z0-9_-]{80,100}$/.test(k)) throw { message: "your scan hasn't set up alerts yet. It does that on its next run: on the Scans view tap Run a scan now, wait for it to finish, then tap Turn on alerts again." };
+    return k;
+  }
+  // one row per device in Push_Subs: updated if this device has one, added if not (needs version 2 or later of your Google script)
+  async function saveSub(sub, status) {
+    var j = sub ? sub.toJSON() : { keys: {} };
+    var row = [devId(), devName(), j.endpoint || "", j.keys.p256dh || "", j.keys.auth || "", azNow(), status];
+    var id = "push-" + devId() + "-" + Date.now();
+    try {
+      var r = await post(conn, "tx", { id: id, ensure: { sheet: PUSH_TAB, header: PUSH_HEADER },
+        find: { range: PUSH_TAB + "!A2:A60", first: 2, match: [[0, devId()]] },
+        writes: [{ range: PUSH_TAB + "!A{f}:G{f}", values: [row], optional: true }] });
+      if (r.found == null) {
+        await post(conn, "tx", { id: id + "a", append: { range: PUSH_TAB + "!A2:A60", first: 2, max: 60, full: "the Push_Subs tab is full." },
+          writes: [{ range: PUSH_TAB + "!A{r}:G{r}", values: [row] }] });
+      }
+    } catch (e) {
+      if (e && e.message === "EdgeHound can't do that.") throw { message: "alerts need version 2 or later of your EdgeHound Google script." };
+      throw e;
+    }
+  }
+  function swReady() {
+    return Promise.race([navigator.serviceWorker.ready, new Promise(function (res, rej) { setTimeout(function () { rej({ message: "EdgeHound's background helper didn't start. Close EdgeHound fully, open it again from its icon, and try again." }); }, 10000); })]);
+  }
+  async function signUp(key) {
+    var reg = await swReady();
+    var sub = await reg.pushManager.getSubscription();
+    if (sub && keyOf(sub) !== key) { try { await sub.unsubscribe(); } catch (e) {} sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) });
+    return sub;
+  }
+  async function turnOn() {
+    if (!pushOk()) throw { message: "this browser can't get push alerts. Open EdgeHound from its home screen icon (installed from Chrome)." };
+    if (!conn) throw { message: "connect EdgeHound to your sheet first." };
+    var key = await alertKey();
+    var perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (perm !== "granted") throw { message: perm === "denied"
+      ? "notifications are blocked for EdgeHound. Long-press the EdgeHound icon, tap App info, then Notifications, and allow them. Then tap Turn on alerts again."
+      : "alerts stay off until you allow notifications." };
+    var sub = await signUp(key);
+    await saveSub(sub, "new");
+    try { localStorage.setItem(PUSHED, JSON.stringify({ on: true, endpoint: sub.endpoint, key: key })); } catch (e) {}
+  }
+  async function turnOff() {
+    try { var reg = await swReady(), sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) {}
+    try { localStorage.removeItem(PUSHED); } catch (e) {}
+    await saveSub(null, "off");
+  }
+  // each time EdgeHound opens: if alerts are on here but the browser dropped the sign-up or the alert key changed, sign up again quietly
+  async function pushCheck() {
+    var st = pushState();
+    if (!st || !st.on || !conn || !pushOk() || Notification.permission !== "granted") return;
+    try {
+      var key = await alertKey(), reg = await swReady(), sub = await reg.pushManager.getSubscription();
+      if (sub && sub.endpoint === st.endpoint && keyOf(sub) === key) return;
+      sub = await signUp(key);
+      await saveSub(sub, "on");
+      localStorage.setItem(PUSHED, JSON.stringify({ on: true, endpoint: sub.endpoint, key: key }));
+    } catch (e) {}
+  }
+  function pushBox(onDone) {
+    var box = el("div", { class: "eh-push" }), st = pushState(), on = !!(st && st.on);
+    box.append(el("h3", null, "Phone alerts"));
+    if (!pushOk()) { box.append(el("p", null, "This browser can't get push alerts. Open EdgeHound from its home screen icon (installed from Chrome).")); return box; }
+    var blocked = Notification.permission === "denied";
+    box.append(el("p", null, on && !blocked ? "On for this device. Every new pick the scan alerts on Telegram also shows up here, and tapping it opens that pick."
+      : "Get a notification on this device for every new pick, the same picks as your Telegram alerts. Tapping one opens that pick."));
+    var b = el("button", { class: on && !blocked ? "btn alt" : "btn", type: "button" }, on && !blocked ? "Turn off alerts" : "Turn on alerts");
+    var m = el("p", { role: "status" });
+    b.onclick = async function () {
+      b.disabled = true; m.className = ""; m.textContent = on && !blocked ? "Turning alerts off…" : "Turning alerts on…";
+      try {
+        if (on && !blocked) { await turnOff(); m.className = "good"; m.textContent = "Alerts are off on this device."; }
+        else { await turnOn(); m.className = "good"; m.textContent = "Alerts are on. Your next scan or closing-line run sends a short \"alerts are on\" note to this device."; }
+        if (onDone) setTimeout(onDone, 2500);
+      } catch (e) { m.className = "err"; m.textContent = "That didn't work: " + (e && e.message ? e.message : "no answer.") ; b.disabled = false; }
+    };
+    box.append(b, m, el("p", null, "On Samsung, set EdgeHound's battery use to Unrestricted so alerts aren't held back: long-press the EdgeHound icon, tap App info, then Battery, then Unrestricted."));
+    return box;
+  }
+  // a tap on an alert while EdgeHound is already open: the background helper sends the pick here and the app moves to it
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", function (e) {
+      var d = e.data || {};
+      if (d.eh !== "pick" || typeof d.url !== "string") return;
+      var h = d.url.split("#")[1] || "";
+      if (/^pick=[^#]+$/.test(h)) location.hash = "#" + h;
+    });
+  }
+
   // ---- Connection panel ----
   var css = "#eh-conn{position:fixed;inset:0;z-index:50;background:var(--bg,#fff);color:var(--ink,#111);overflow:auto;padding:24px 16px}" +
     "#eh-conn .in{max-width:520px;margin:0 auto;display:grid;gap:14px}" +
@@ -123,6 +239,9 @@
     "#eh-conn .err{color:light-dark(#b0123f,#ff8fab);font-weight:600}" +
     "#eh-conn .good{color:var(--gdeep,#00804f);font-weight:600}" +
     "#eh-conn .qr img{width:min(320px,80vw);height:auto;border-radius:12px;background:#fff;display:block;margin:4px 0 8px}" +
+    "#eh-conn .eh-push{display:grid;gap:10px;border-top:1px solid var(--line,#ddd);padding-top:14px}" +
+    "#eh-conn h3{margin:0;font-size:20px}" +
+    "#eh-pushbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#eh-pushbar span{flex:1 1 200px}" +
     ".eh-gear{float:right;margin:2px 0 0 10px;min-height:40px;padding:0 12px;border-radius:20px;border:1.5px solid rgba(255,255,255,.6);background:transparent;color:#fff;font:600 14px 'Schibsted Grotesk',system-ui,sans-serif}";
 
   function el(t, attrs, txt) { var e = document.createElement(t); for (var k in attrs || {}) e.setAttribute(k, attrs[k]); if (txt != null) e.textContent = txt; return e; }
@@ -180,6 +299,7 @@
     };
     inner.append(img, h, p, lu, lk, row, msg);
     if (conn && typeof qrBtn !== "undefined") inner.append(qrBtn, qrBox);
+    if (conn) inner.append(pushBox(function () { box.remove(); panel(); }));
     box.append(inner);
     document.body.append(box);
     (conn ? save : u).focus();
@@ -191,6 +311,23 @@
     if (hw) { var g = el("button", { class: "eh-gear", type: "button" }, "Connection"); g.onclick = panel; hw.prepend(g); }
     if (!conn) panel();
     else if (handed) { var t = el("div", { class: "msg good" }, "This device is connected to your sheet."); var st = document.getElementById("status"); if (st) st.append(t); }
+    if (conn) {
+      setTimeout(pushCheck, 4000);
+      var said = false; try { said = !!localStorage.getItem("eh.pushAsked"); } catch (e) {}
+      var ps = pushState(), stat = document.getElementById("status");
+      if (pushOk() && !(ps && ps.on) && !said && Notification.permission !== "denied" && stat) {
+        var bar = el("div", { class: "msg", id: "eh-pushbar" }), txt = el("span", null, "Get a phone notification for every new pick, the same ones as Telegram.");
+        var yes = el("button", { class: "btn", type: "button" }, "Turn on alerts"), no = el("button", { class: "btn alt", type: "button" }, "Not now");
+        var done = function () { try { localStorage.setItem("eh.pushAsked", "1"); } catch (e) {} bar.remove(); };
+        no.onclick = done;
+        yes.onclick = async function () {
+          yes.disabled = true; txt.textContent = "Turning alerts on…";
+          try { await turnOn(); txt.textContent = "Alerts are on. Your next scan or closing-line run sends a short \"alerts are on\" note."; no.textContent = "OK"; yes.remove(); try { localStorage.setItem("eh.pushAsked", "1"); } catch (e) {} }
+          catch (e) { txt.textContent = "That didn't work: " + (e && e.message ? e.message : "no answer."); yes.disabled = false; }
+        };
+        bar.append(txt, yes, no); stat.parentNode.insertBefore(bar, stat);   // beside #status, which the app clears
+      }
+    }
   });
 
   if ("serviceWorker" in navigator) {

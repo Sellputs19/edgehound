@@ -29,7 +29,8 @@ HEAD = """<meta name="theme-color" content="#00a86b">
 <script src="eh.js"></script>"""
 
 FOOT = ('<p class="foot" id="foot">EdgeHound reads and writes Betting Tracker Pro through your own '
-        'Google script. Phone alerts still come from your scan on Telegram.</p>')
+        'Google script. Phone alerts come from your scan, on Telegram and, once you turn them on under Connection, '
+        'as EdgeHound notifications.</p>')
 
 steps = [
     ("title", r"<title>[^<]*</title>", "<title>EdgeHound</title>"),

@@ -2,7 +2,8 @@
 // Tries the network first so you get the newest version. If the network is slow (over 4 seconds) or gone,
 // it opens the saved copy instead. Your sheet data (script.google.com) is never saved here; the app keeps
 // its own last snapshot on the phone.
-const CACHE = "edgehound-v5";
+// It also shows the scan's phone alerts (Web Push from scan.py push_alerts) and opens EdgeHound on the pick when you tap one.
+const CACHE = "edgehound-v6";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png"];
 self.addEventListener("install", e => {
   self.skipWaiting();
@@ -31,5 +32,33 @@ self.addEventListener("fetch", e => {
     const t = setTimeout(() => saved().then(use), 4000);
     net.then(r => { clearTimeout(t); if (!done) { done = true; resolve(r); } })
        .catch(() => { clearTimeout(t); saved().then(r => { if (r) use(r); else if (!done) { done = true; resolve(Response.error()); } }); });
+  }));
+});
+
+// ---- phone alerts: one notification per new pick, sent by the scan (scan.py push_alerts) ----
+function sameSite(url) {
+  try { const u = new URL(url || "", self.registration.scope); if (u.origin === self.location.origin && u.href.startsWith(self.registration.scope)) return u.href; } catch (e) {}
+  return self.registration.scope;
+}
+self.addEventListener("push", e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (x) { try { d = { body: e.data.text() }; } catch (y) { d = {}; } }
+  e.waitUntil(self.registration.showNotification(String(d.title || "New sharp pick").slice(0, 120), {
+    body: String(d.body || "Open EdgeHound to see it.").slice(0, 600),
+    tag: String(d.tag || "eh-pick").slice(0, 120),
+    icon: "icons/icon-192.png",
+    badge: "icons/badge-96.png",
+    timestamp: Date.now(),
+    data: { url: sameSite(d.url) }
+  }));
+});
+// a tap opens EdgeHound on that pick: an open EdgeHound window moves to it, otherwise the app opens there
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const url = sameSite((e.notification.data || {}).url);
+  e.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
+    const w = list.find(c => c.url.startsWith(self.registration.scope));
+    if (w) { w.postMessage({ eh: "pick", url }); return w.focus().catch(() => clients.openWindow(url)); }
+    return clients.openWindow(url);
   }));
 });

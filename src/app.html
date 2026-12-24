@@ -81,6 +81,7 @@ details[open]>summary::after{transform:rotate(45deg)}
 .card{border:1px solid var(--line);border-radius:var(--r);background:var(--card);box-shadow:var(--shadow);padding:14px 16px;margin-bottom:12px}
 .card.placed{border-color:color-mix(in srgb,var(--gdeep) 55%,var(--line));background:color-mix(in srgb,var(--tint) 45%,var(--card))}
 .card.skipped{opacity:.66}.skipnote{margin-top:8px;font-weight:500}
+.card.focus{border-color:var(--gdeep);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 40%,transparent),var(--shadow)}.focusnote{margin:0 0 8px;font-weight:600}
 .top{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;color:var(--mute)}
 .tag{font-weight:650;color:var(--gdeep)}
 .new{background:var(--pink);color:var(--pinkink);border-radius:999px;padding:1px 8px;font-size:11.5px;font-weight:650;margin-left:8px}
@@ -1155,9 +1156,23 @@ function renderRules(){
 function renderPicks(){
   const box=$("#picks"); box.textContent="";
   const list=upcoming(picks,rule,Date.now());
-  if(!list.length){ box.append(pickEmpty()); return; }
-  list.forEach(p=>box.append(pickCard(p)));
+  if(focusPick){   // opened from a phone alert: make sure that pick shows, even when your rule leaves it out
+    const f=picks.find(isFocus);
+    if(f&&!list.includes(f)){
+      if(f.startMs>Date.now()&&!f.result&&upcoming(picks,"all",Date.now()).includes(f)){ box.append(el("div","mu focusnote","The pick from your alert (outside "+RULES[rule].name+"):")); box.append(pickCard(f)); }
+      else box.append(el("div","mu focusnote","The game for the pick in your alert has started."));
+    } else if(!f&&fresh) box.append(el("div","mu focusnote","The pick from your alert isn't in the newest scan yet. Tap Refresh in a minute."));
+  }
+  if(!list.length) box.append(pickEmpty());
+  else list.forEach(p=>box.append(pickCard(p)));
+  const fc=box.querySelector(".card.focus");
+  if(fc&&!focusDone){ focusDone=true; setTimeout(()=>fc.scrollIntoView({block:"center",behavior:"smooth"}),60); }
 }
+// a phone alert (EdgeHound push) opens the app on its pick: #pick=<event|market|line|side>, the same key as Circa_Check column A
+let focusPick=null, focusDone=false;
+function readFocus(h){ const m=/^#pick=(.+)$/.exec(h||""); if(!m) return null; let k=""; try{ k=decodeURIComponent(m[1]); }catch(e){ return null; }
+  const a=k.split("|"); return a.length===4?ccKey(a[0],a[1],a[2],a[3]):null; }
+function isFocus(p){ return !!focusPick&&ccKey(p.event,p.market,p.line,p.side)===focusPick; }
 // why there's nothing to show: still loading, couldn't load, the scan has nothing for games still to come, or your rule leaves them all out
 function pickEmpty(){
   const now=Date.now(), box=el("div","empty");
@@ -1183,7 +1198,7 @@ function stakeNote(w){
   return box;
 }
 function pickCard(p){
-  const c=el("div","card"+(p.placed||p.placed2?" placed":"")), key=pickKey(p);
+  const c=el("div","card"+(p.placed||p.placed2?" placed":"")+(isFocus(p)?" focus":"")), key=pickKey(p);
   const v2=via2(p), sp=v2?p.price2:p.price, se=v2?p.edge2:p.edge, sb=v2?p.book2:p.book;   // shown at the 2nd book when the best is at a hidden book
   const top=el("div","top"), l=el("span"); l.append(el("span","tag",tag(p.sport)+" · "+p.market));
   if(p.loggedMs&&p.loggedMs>seenBefore) l.append(el("span","new","New"));
@@ -2546,6 +2561,8 @@ Object.keys(tabs).forEach(k=>{ const t=$("#t-"+k); if(t) t.onclick=()=>showView(
 $("#nextscan").onclick=()=>{ showView("scans"); renderScans(); window.scrollTo(0,0); };
 setInterval(()=>{ if(!document.hidden) tickScans(); },15000);
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) tickScans(); });
+focusPick=readFocus(location.hash); if(focusPick){ try{ history.replaceState(null,"",location.pathname+location.search); }catch(e){} }
+window.addEventListener("hashchange",()=>{ const k=readFocus(location.hash); if(!k) return; focusPick=k; focusDone=false; showView("picks"); renderPicks(); window.scrollTo(0,0); });
 if(location.hash==="#scans") showView("scans"); else if(location.hash==="#money") showView("money"); else if(location.hash==="#open") $("#t-open").click(); else if(location.hash==="#add") $("#t-add").click(); else if(location.hash==="#stats") $("#t-stats").click(); else if(location.hash==="#hist") $("#t-hist").click(); else if(location.hash==="#boost") $("#t-boost").click();
 // open straight away with what this phone saw last time; the sheet is read again right after
 { let sn=null; try{ sn=JSON.parse(localStorage.getItem("btp.snap")||"null"); }catch(e){}
