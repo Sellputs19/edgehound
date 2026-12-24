@@ -380,7 +380,25 @@ function parsePicks(values){ // Sharp_Scan rows, header excluded
 const CC_BETFAIR=TG_SOCCER.concat(["euroleague"]);
 function ccLine(l){ const t=String(l==null?"":l).trim(); if(t==="") return ""; const n=Number(t); return isFinite(n)?String(n):t; }
 function ccKey(ev, market, line, side){ return [String(ev||"").trim(), String(market||"").trim(), ccLine(line), String(side||"").trim()].join("|"); }
-function parseCirca(values){ // Circa_Check!A2:J rows: Key, Logged, Sport, Matchup, Selection, Book, Price, Pinnacle fair, Circa fair, Edge vs Circa (%)
+// ---- Wagers on refresh (Dec 24 2026, Kyle: "All four"): one trip, and only the newest rows when this phone already has the rest ----
+// The phone keeps the last load. A refresh then reads Wagers from W_KEEP rows above its last row to the end, in the same request as
+// everything else, and keeps the older rows it already has. The first row it reads must match the row the phone has there (date, book,
+// matchup, selection); if not (a row was added or deleted higher up), it reads all of Wagers again. A full read also happens on Refresh,
+// on the first load, and when the last full read is over W_FULL_MS old, so a hand edit to an old row shows up within 6 hours.
+const W_KEEP=150, W_FULL_MS=6*3600e3;
+function wagersPlan(prev, nowMs, force){
+  const rows=prev&&Array.isArray(prev.wagers)?prev.wagers:null;
+  if(force||!rows||rows.length<W_KEEP+10||!prev.fullAt||nowMs-prev.fullAt>W_FULL_MS) return {start:2, full:true};
+  return {start:Math.max(2,rows.length+2-W_KEEP), full:false};
+}
+function wagersMerge(prev, plan, part){
+  if(plan.full) return part||[];
+  const i=plan.start-2, a=prev.wagers[i]||[], b=(part||[])[0]||[], k=r=>[0,2,4,5].map(j=>String(r[j]==null?"":r[j]).trim()).join("|");
+  if(!part||!part.length||!String(b[0]||"").trim()||k(a)!==k(b)) return null;
+  return prev.wagers.slice(0,i).concat(part);
+}
+function lastWagerRow(rows){ let last=1; (rows||[]).forEach((r,i)=>{ if(r&&String(r[0]||"").trim()!=="") last=i+2; }); return last; }
+function parseCirca(values){ // Circa_Check!A2:J rows (the app reads the newest 400 from Calc!F2:O401, a mirror of Circa_Check): Key, Logged, Sport, Matchup, Selection, Book, Price, Pinnacle fair, Circa fair, Edge vs Circa (%)
   const out={};
   (values||[]).forEach(r=>{
     const k=String(r&&r[0]||"").split("|"); if(k.length!==4) return;
@@ -1059,6 +1077,7 @@ function circaTag(p, price){   // price: judge Circa at this price instead of th
 }
 let skips={}, skipForm=null, mcp=null, unit=75, maxBet=150, bankroll=null, picks=[], scanRaw=[], wagers=[], wFirst=2, lastRow=1, rule=store.get("rule","tg"), openForm=null, logPrefill=null, busy=false;
 const seenBefore=store.get("seen",0);
+let lastSnap=null, loadInfo=null;   // the last load (kept for the next refresh) and how long it took
 
 function status(text, good){ const s=$("#status"); s.textContent=""; if(text){ const m=el("div","msg"+(good?" good":""),text); s.append(m);} }
 function errText(e){
@@ -1151,6 +1170,7 @@ function savedText(res, text){
 
 // what the app shows, from one read of the sheet; the same data is kept on this phone so the app opens with it next time, signal or not
 function applyData(d, fromPhone){
+  lastSnap=d;
   scanRaw=d.scan||[]; picks=parsePicks(scanRaw); lastRow=d.lastRow||1;
   const dv=d.dash;
   if(dv){ const u=num(cell(dv[25],5)), mb=num(cell(dv[28],5)); unit=u||unit; maxBet=mb||maxBet;   // Dashboard F26 (unit) and F29 (max bet)
@@ -1167,18 +1187,23 @@ function applyData(d, fromPhone){
   if(d.settings) applySettings(parseSettings(d.settings));
   fresh={at:d.at||Date.now(), phone:!!fromPhone};
 }
-async function load(){
+async function load(force){
   loading=true; renderFresh();   // a "Saved" message stays up through the reload that follows it
   try{
+    const t0=Date.now(), plan=wagersPlan(lastSnap,t0,force===true);
     const opt=r=>get(r).then(v=>({v}),e=>({e}));
     // asked for together, so EdgeHound sends them to your script as one request
-    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Circa_Check!A2:J3000"), stP=opt("Settings!A3:K40");
-    const [scan,colA]=await Promise.all([get("Sharp_Scan!A2:X250"),get("Wagers!A1:A5000")]);
-    const lr=lastFilledRow(colA), wv=await get(`Wagers!A2:AC${lr}`);
+    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Calc!F2:O401"), stP=opt("Settings!A3:K40");
+    const [scan,wPart]=await Promise.all([get("Sharp_Scan!A2:X250"),get(`Wagers!A${plan.start}:AC5000`)]);
+    let wv=wagersMerge(lastSnap,plan,wPart), full=plan.full;
+    if(wv==null){ wv=await get("Wagers!A2:AC5000"); full=true; }   // rows moved higher up: read it all
+    const lr=lastWagerRow(wv);
     const [d,e,sk,sch,c,bn,cc,stg]=await Promise.all([dP,eP,skP,schP,cfP,bnP,ccP,stP]);
-    const data={at:Date.now(), scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null, circa:cc.v||null, settings:stg.v||null,
+    const data={at:Date.now(), fullAt:full?Date.now():lastSnap.fullAt, scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null, circa:cc.v||null, settings:stg.v||null,
       errs:{stats:d.e||e.e?errText(d.e||e.e):"", sched:sch.e?errText(sch.e):"", cf:c.e?errText(c.e):"", bonus:bn.e?errText(bn.e):""}};
     applyData(data,false); loadErr=""; loading=false;
+    { const ms=Date.now()-t0, past=store.get("loadTimes",[]).concat([{at:Date.now(),ms,full}]).slice(-20); store.set("loadTimes",past);
+      loadInfo={ms, full, rows:full?wv.length:(wPart||[]).length, avg:Math.round(past.reduce((t,x)=>t+x.ms,0)/past.length), n:past.length}; }
     { const m=$("#status .msg"); if(m&&!m.classList.contains("good")) status(""); }
     try{ localStorage.setItem("btp.snap",JSON.stringify(data)); }catch(x){}
     renderAll(); store.set("seen",Date.now());
@@ -1193,7 +1218,8 @@ async function load(){
 function renderFresh(){
   const f=$("#fresh"); if(!f) return;
   const off=typeof navigator!=="undefined"&&navigator.onLine===false;
-  f.textContent=fresh?(off?"No signal · ":"")+"Updated "+agoText(fresh.at,Date.now())+(loading?" · refreshing…":""):(loading?"Loading…":"");
+  const lt=loadInfo&&!loading?" · loaded in "+(loadInfo.ms/1000).toFixed(1)+" s"+(loadInfo.n>2?" (avg "+(loadInfo.avg/1000).toFixed(1)+" s)":"")+(loadInfo.full?", all bets":", newest bets"):"";
+  f.textContent=fresh?(off?"No signal · ":"")+"Updated "+agoText(fresh.at,Date.now())+lt+(loading?" · refreshing…":""):(loading?"Loading…":"");
 }
 
 function renderStats(){
@@ -1203,7 +1229,7 @@ function renderStats(){
   const at=[["Picks to look at",String(up.filter(p=>!p.placed&&!p.placed2&&!skips[skipKey(p.event,p.market,p.sel)]).length)],["Open bets",String(open.length)],["Your unit","$"+unit]];
   at.forEach(([k,v])=>{const s=el("span"); s.append(el("b",null,v), k); st.append(s);});
   const fr=el("span","fresh"); fr.id="fresh"; st.append(fr);
-  const r=el("button","chip","Refresh"); r.style.marginLeft="auto"; r.onclick=()=>{ status(""); load(); }; st.append(r); renderFresh();
+  const r=el("button","chip","Refresh"); r.style.marginLeft="auto"; r.onclick=()=>{ status(""); load(true); }; st.append(r); renderFresh();   // Refresh reads all of Wagers
 }
 function renderRules(){
   const b=$("#rules"); b.textContent="";
