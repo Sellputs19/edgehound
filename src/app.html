@@ -2607,8 +2607,11 @@ function pbPropLegs(values){ const out=[], now=Date.now(); (values||[]).forEach(
     for(let j=0;j<PB_PROP_BOOKS.length;j++){ const us=num(r[9+j]); if(us==null||Math.abs(us)<100) continue;
       out.push({event:r[3], sport:"nba", matchup:r[1], market:r[4], line:r[6], side:r[7], player:r[5], sel:r[5]+" "+r[7]+" "+r[6]+" "+r[4], book:PB_PROP_BOOKS[j], us, dec:toDec(us), fair, startMs:Date.parse(r[2])||null, prop:true}); } });
   return out; }
-function pbLegsFor(b, legs, nowMs){ const sp=String(b.sports||"").toLowerCase().split(/[|,\/]/).map(x=>x.trim()).filter(Boolean), lo=b.mlo!=null&&Math.abs(b.mlo)>=100?toDec(b.mlo):null;
-  return legs.filter(x=>bookKey(x.book)===bookKey(b.book)&&x.startMs&&x.startMs-nowMs>=10*60e3&&(lo==null||x.dec>=lo-1e-9)&&(!sp.length||sp.includes(x.sport)||sp.includes(tag(x.sport).toLowerCase()))&&
+// a boost's Sports words: a scan code (nba), a league tag (La Liga), or a group word (Dec 24 2026, Kyle: "Make Soccer work"); same list as scan.py PB_SPORT_GROUPS
+const PB_SPORT_GROUPS={soccer:TG_SOCCER, ncaa:["ncaab","ncaaf"], college:["ncaab","ncaaf"], "ncaa basketball":["ncaab"], "college basketball":["ncaab"], "ncaa football":["ncaaf"], "college football":["ncaaf"], hockey:["nhl","ahl"], basketball:["nba","ncaab","euroleague"], football:["nfl","ncaaf"]};
+function pbSportFits(words, code){ code=String(code||"").toLowerCase(); return words.some(w=>w===code||w===tag(code).toLowerCase()||(PB_SPORT_GROUPS[w]||[]).includes(code)); }
+function pbLegsFor(b, legs, nowMs){ const sp=String(b.sports||"").toLowerCase().split(/[|,\/]/).map(x=>x.trim().replace(/\s+/g," ")).filter(Boolean), lo=b.mlo!=null&&Math.abs(b.mlo)>=100?toDec(b.mlo):null;
+  return legs.filter(x=>bookKey(x.book)===bookKey(b.book)&&x.startMs&&x.startMs-nowMs>=10*60e3&&(lo==null||x.dec>=lo-1e-9)&&(!sp.length||pbSportFits(sp,x.sport))&&
     (b.bets.startsWith("prop")?x.prop:b.bets.startsWith("game")?!x.prop:true)); }
 function pbCombos(pool, nmin, nmax, score){
   const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
@@ -2706,7 +2709,7 @@ function pbAddForm(){
   const pct=inp("Boost (%)","","decimal"), nmin=inp("Legs needed","3","decimal"), nmax=inp("Most legs (blank = same)","","decimal"), mlo=inp("Each leg at least (odds, blank = any)","","decimal",true);
   const mtot=inp("Parlay at least (odds, blank = any)","","decimal",true), mx=inp("Max bet ($)","","decimal");
   const exp=el("label",null,"Expires"), ei=el("input"); ei.type="datetime-local"; ei.value=new Date(Date.now()).toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,10)+"T23:59"; exp.append(ei);
-  const sp=inp("Sports (blank = any, like NBA)","","text"), note=inp("Note","","text");
+  const sp=inp("Sports (blank = any; like NBA, Soccer or NCAA)","","text"), note=inp("Note","","text");
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Save boost"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ pbForm=false; renderPB(); }; row.append(save,cancel);
   const ks=kind.querySelector("select"), sync=()=>{ const s=ks.value==="single"; [nmin,nmax,mtot].forEach(x=>x.classList.toggle("hidden",s)); }; ks.addEventListener("change",sync); sync();
