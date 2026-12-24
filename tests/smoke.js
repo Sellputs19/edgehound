@@ -1,0 +1,87 @@
+// EdgeHound smoke test (Dec 24 2026): node tests/smoke.js src/app.html  (needs jsdom: npm install jsdom). Fake sheet, no real data.
+const {JSDOM}=require("jsdom"); const fs=require("fs"); const a=require("assert");
+const html=fs.readFileSync(process.argv[2],"utf8");
+const fx=JSON.parse(fs.readFileSync(__dirname+"/fixture.json","utf8"));
+const now=Date.now(), iso=ms=>new Date(ms).toISOString().slice(0,19)+"Z", lg=ms=>new Date(ms).toISOString().slice(0,16).replace("T"," ");
+const t0=now-50*60e3, last=now-20*60e3, st=now+5*3600e3;
+const pick=(ev,sport,mkt,sel,book,price,edge,line,side,b2,p2,e2)=>[lg(t0),sport,"2026-12-24","A"+ev+" @ B"+ev,mkt,sel,book,price,0.5,edge,0.5,"","","","",ev,iso(st+(+ev.slice(1))*60e3),line,side,"FALSE",b2||"",p2==null?"":p2,e2==null?"":e2,"FALSE"];
+const sheet=Object.assign({},fx,{
+ "Sharp_Scan!A2:X250":[
+  pick("e1","ncaab","Moneyline","T1 home","BetRivers",120,2.5,"","home"),
+  pick("e2","ncaab","Moneyline","T2 home","FanDuel",-110,3.0,"","home","BetRivers",-112,2.1),
+  pick("e3","nba","Moneyline","T3 home","BetMGM",150,2.5,"","home"),
+  pick("e4","ncaab","Spread","T4 home -3.5","Bally Bet",-105,2.2,"-3.5","home"),
+  pick("e5","ncaab","Spread","T5 home -2.5","Bally Bet",-108,2.8,"-2.5","home")],
+ "Edge_Life!A2:J3000":[["e1|Moneyline||home","ncaab","A1 @ B1","T1 home",lg(t0),lg(last),2,2,"Present","",120,120,iso(st)],
+                       ["e5|Spread|-2.5|home","ncaab","A5 @ B5","T5",lg(t0),lg(t0),2,1,"Gone",lg(last),-108,-108,iso(st)]],
+ "Book_Limits!A2:I1000":[[46356,"Bally Bet","NCAAB","Moneyline",145,50,10,14.5,"first day limited"]],
+ "Parlay_Boosts!A2:T200":[["2026-12-24 08:00","FanDuel","30","2","","","","25","2026-12-25 23:59","","Open","","","","","","","","Parlay","Both"]],
+ "Props_Lines!A2:Q3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
+ "Pinnacle_Lines!A2:X1500":[1,2,3,4].map(i=>[lg(now-5*60e3),"nba","x","G"+i+" @ H"+i,"Moneyline","H"+i,"-110","0.51","-105","FanDuel","2.0","g"+i,"home","",iso(st+i*3600e3),-105,-110,"","","","","","",""]),
+ "Sharp_Scan!A2:X3000":null, "Calc!F2:O401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]], "Parlay_Boosts!A1:A200":[["Added"],["x"]], "Book_Limits!A1:A1000":[["Date"],["x"]]
+});
+sheet["Sharp_Scan!A2:X3000"]=sheet["Sharp_Scan!A2:X250"].map((r,i)=>{ const x=r.slice(); x[12]=i%2?1.5:-0.5; x[19]=i===0?"TRUE":"FALSE"; return x; });
+const writes=[];
+const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range]; if(v===undefined&&/^Wagers!A1:A5000$/.test(inp.range)) v=[["Date"]].concat(fx["Wagers!A2:AC5000"].map(r=>[r[0]]));
+    if(v===undefined&&/^Wagers!E\d+:F\d+$/.test(inp.range)){ const w=writes.filter(x=>/^Wagers!A\d+:L\d+$/.test(x.range)).pop(); v=w?[[w.values[0][4],w.values[0][5]]]:[]; }
+    if(v===undefined&&!/Bankroll|Circa|Settings|Bonus/.test(inp.range)) misses.add(inp.range); return {payload:{values:v||[]}}; }
+  writes.push({tool,range:inp.range,values:inp.values||inp.formulas}); return {payload:{}}; }};
+const misses=new Set(), errs=[];
+const dom=new JSDOM(html,{runScripts:"dangerously",pretendToBeVisual:true,url:"https://x.test/",beforeParse(w){ w.claude={use:async()=>mcp};
+  w.addEventListener("error",e=>errs.push(String(e.error&&e.error.stack||e.message))); w.console.error=(...x)=>errs.push(x.join(" ")); }});
+const w=dom.window, d=w.document, $=s=>d.querySelector(s), sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const click=e=>e.dispatchEvent(new w.MouseEvent("click",{bubbles:true}));
+const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true})); };
+(async()=>{
+  await sleep(1200);
+  const cards=[...d.querySelectorAll("#picks .card")].map(c=>c.textContent);
+  console.log("PICKS:",cards.map(c=>c.slice(0,160)));
+  a.ok(cards.some(c=>/T1 home/.test(c)),"pick 1 shown");
+  a.ok(cards.some(c=>/T2 home/.test(c)&&/BetRivers/.test(c)&&/under its 5% bar/.test(c)),"pick 2 at 2nd book");
+  a.ok(!cards.some(c=>/T3 home/.test(c)),"NBA under 3% hidden");
+  a.ok(!cards.some(c=>/T4 home/.test(c)),"spread under 2.5% hidden");
+  a.ok(cards.some(c=>/T5 home/.test(c)&&/gone by the/.test(c)),"pick 5 gone tag");
+  a.ok(cards.some(c=>/T1 home/.test(c)&&/still there at the/.test(c)),"pick 1 still there");
+  a.ok(/gone/.test(d.querySelector("#picks .card:last-child").className),"gone sinks to bottom");
+  a.ok(/Best value first/.test($("#rules").textContent),"sort chips");
+  // limit caps Bally pick? pick5 Bally spread -108 edge 2.8 ; limit is NCAAB Bally win 14.5 -> stake cap floor(14.5/0.926)=15
+  const c5=[...d.querySelectorAll("#picks .card")].find(c=>/T5 home/.test(c.textContent)); console.log("C5:",c5.textContent.slice(0,260));
+  a.ok(/Bet \$15(?!\d)/.test(c5.textContent),"limit cap");
+  // stats money limits + timing
+  click($("#t-stats")); await sleep(300);
+  click($("#st-sec-money")); await sleep(200);
+  a.ok(/Book limits/.test($("#limitsview").textContent),"limits card");
+  click([...$("#limitsview").querySelectorAll("button")].find(b=>/Add a limit/.test(b.textContent))); await sleep(50);
+  const lf=$("#limitsview form"); const ins=[...lf.querySelectorAll("input")]; type(ins[0],"-110"); type(ins[1],"40"); await sleep(20);
+  a.ok(/max win of \$36/.test(lf.textContent),lf.textContent);
+  lf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(300);
+  console.log("LIM:",$("#limitsview").textContent.slice(0,300));
+  a.ok(writes.some(x=>/^Book_Limits!A3:I3$/.test(x.range)),"limit written "+JSON.stringify(writes.map(x=>x.range)));
+  // boost tab
+  click($("#t-boost")); await sleep(1200);
+  const pv=$("#pbview").textContent; console.log("PB:",pv.slice(0,600));
+  a.ok(/FanDuel · 30% parlay boost/.test(pv),"boost card");
+  a.ok(/Log this bet/.test(pv),"best found");
+  click([...$("#pbview").querySelectorAll("button")].find(b=>/Log this bet/.test(b.textContent))); await sleep(50);
+  const f=$("#pbview form"); f.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(600);
+  console.log("AFTER LOG:",$("#pbview").textContent.slice(0,300));
+  console.log("WRITES:",JSON.stringify(writes.slice(-6)).slice(0,1500));
+  a.ok(writes.some(x=>/^Parlay_Legs!A2:P3$/.test(x.range)),"legs written");
+  a.ok(writes.some(x=>/^Parlay_Boosts!K2$/.test(x.range)&&x.values[0][0]==="Used"),"boost used");
+  // add boost form
+  click([...$("#pbview").querySelectorAll("button")].find(b=>/Add a boost/.test(b.textContent))); await sleep(50);
+  const af=[...$("#pbview").querySelectorAll("form")].pop(); const ai=[...af.querySelectorAll("input")]; type(ai[0],"25"); 
+  af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
+  const nw=writes.filter(x=>/^Parlay_Boosts!A3:T3$/.test(x.range)).pop(); console.log("NEW BOOST:",JSON.stringify(nw&&nw.values)); a.ok(nw,"boost added");
+  // bonus card
+  a.ok(/Best use of a bonus bet/.test($("#pbview").textContent)); a.ok(!/Book shows/.test($("#pbview").textContent),"no note text in books");
+  // timing missed card
+  click($("#t-stats")); await sleep(100); click($("#st-sec-timing")); await sleep(600);
+  console.log("TIMING:", $("#timing").textContent.slice(-420)); a.ok(/Picks you bet vs missed/.test($("#timing").textContent),"missed card");
+  // error log
+  w.eval("setTimeout(()=>{ throw new Error('test boom'); },0)"); await sleep(300);
+  a.ok(writes.some(x=>/^App_Errors!A2:F2$/.test(x.range)),"error logged");
+  console.log("misses:",[...misses]); console.log("ERRS:",errs.filter(e=>!/test boom/.test(e)));
+  a.strictEqual(errs.filter(e=>!/test boom/.test(e)).length,0);
+  console.log("ALL OK"); process.exit(0);
+})().catch(e=>{ console.log("FAIL",e.message); console.log("ERRS:",errs); process.exit(1); });

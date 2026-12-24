@@ -55,3 +55,22 @@ out = out.replace('<script src="eh.js"></script>', f'<script src="eh.js?v={ver}"
 
 (ROOT / "index.html").write_text(out, encoding="utf-8")
 print(f"index.html built ({len(out):,} bytes)")
+
+# Smoke test (Dec 24 2026): loads src/app.html on a fake sheet (tests/fixture.json, no real data) and clicks through Picks, Stats,
+# Book limits and Boosts. A failure stops here, before anything is pushed. Needs Node with jsdom (npm install jsdom); without them it
+# says so and skips. The same test runs on GitHub after each push (.github/workflows/test.yml).
+import os
+import shutil
+import subprocess
+if shutil.which("node") and os.path.exists(os.path.join(ROOT, "tests", "smoke.js")):
+    r = subprocess.run(["node", os.path.join(ROOT, "tests", "smoke.js"), os.path.join(ROOT, "src", "app.html")],
+                       capture_output=True, text=True, timeout=300)
+    if "Cannot find module 'jsdom'" in (r.stderr or ""):
+        print("smoke test skipped: jsdom isn't installed here (npm install jsdom)")
+    elif r.returncode != 0 or "ALL OK" not in r.stdout:
+        print((r.stdout or "")[-2000:], (r.stderr or "")[-2000:])
+        sys.exit("build stopped: the smoke test failed (see above); fix it before pushing")
+    else:
+        print("smoke test passed")
+else:
+    print("smoke test skipped: no Node here")

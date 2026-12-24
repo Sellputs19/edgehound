@@ -164,6 +164,11 @@ tr.mine td{background:var(--tint);font-weight:600}
 .mvg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .card.mv.off{opacity:.6}
 
+/* still-live tag on picks (Dec 24 2026) */
+.livetag{font-size:12px;margin-top:4px}
+.livetag.on{color:#1a7f4b}
+.livetag.off{color:#9a6a00}
+.card.gone{opacity:.62}
 /* charts on the Stats tab (plain SVG, drawn at the card's own width) */
 .chc{position:relative;border:1px solid var(--line);border-radius:var(--r);background:var(--card);box-shadow:var(--shadow);padding:14px 14px 10px;margin-bottom:12px}
 .chc h3{font-size:15px;font-weight:700;letter-spacing:-.01em;margin:0 0 2px}
@@ -314,8 +319,8 @@ const TG_SOCCER = ["epl","mls","laliga","bundes","seriea","ligue1","ucl","uel","
 // scan.py alert_max_price: soccer moneylines (3-way) alert up to +300 since Dec 20; everything else up to +200
 function tgMax(p){ return TG_SOCCER.includes(String(p.sport).toLowerCase())&&p.market==="Moneyline"?300:200; }
 const RULES = {
-  tg: {name:"My Telegram alerts", note:"what your phone gets now: -175 to +200 (soccer moneylines to +300), all bet types, games within 36 hours of the scan, theScore picks from Sun 12/20 6 PM only at their 2nd book when it has 1.5%+ edge, no Hard Rock",
-    test:p=>p.price>=-175&&p.price<=tgMax(p)&&!(TG_OFF[p.book]&&p.loggedMs!=null&&p.loggedMs>=TG_OFF[p.book])&&!((TG_NO_SPORT[p.book]||[]).includes(String(p.sport).toLowerCase()))&&!(p.loggedMs&&p.startMs&&p.startMs-p.loggedMs>36*3600e3)},
+  tg: {name:"My Telegram alerts", get note(){ return "what your phone gets now: -175 to +200 (soccer moneylines to +300), games within 36 hours of the scan, edge "+BARS.base+"%+ ("+BARS.st+"% spreads and totals, "+BARS.sportMin+"% "+BARS.sports.map(x=>tag(x)).join("/")+", "+BARS.bookMin+"% at "+BARS.books.map(bookName).join(" and ")+"; under its bar a pick shows at its 2nd book when that book clears its own), no theScore or Hard Rock"; },
+    test:p=>p.price>=-175&&p.price<=tgMax(p)&&barOk(p)&&!(TG_OFF[p.book]&&p.loggedMs!=null&&p.loggedMs>=TG_OFF[p.book])&&!((TG_NO_SPORT[p.book]||[]).includes(String(p.sport).toLowerCase()))&&!(p.loggedMs&&p.startMs&&p.startMs-p.loggedMs>36*3600e3)},
   A: {name:"Rule A", note:"-175 to +150", test:p=>p.price>=-175&&p.price<=150},
   B: {name:"Rule B", note:"-175 to +200", test:p=>p.price>=-175&&p.price<=200},
   C: {name:"Rule C", note:"B, no spreads", test:p=>p.price>=-175&&p.price<=200&&p.market!=="Spread"},
@@ -330,12 +335,24 @@ const TAG = {nba:"NBA",ncaab:"NCAAB",nfl:"NFL",ncaaf:"NCAAF",nhl:"NHL",epl:"EPL"
 let BOOKS = ["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet","Hard Rock Bet"];
 let SPORTS = ["NFL","NCAA Football","NBA","NCAA Basketball","NHL","AHL","MLB","EPL","MLS","La Liga","Bundesliga","Serie A","Ligue 1","UCL","UEL","Eredivisie","Championship","UECL","Soccer","Euroleague","Other"];
 let MARKETS = ["Moneyline","Spread","Total","Parlay","Prop","Other"];
-// Settings!A3:K40: Book (A), Sport / league (G), Bet type (I), each a list under its header row
+// Settings!A3:N40: Book (A), Sport / league (G), Bet type (I), each a list under its header row; Setting | Value pairs in M:N
 function parseSettings(v){
-  const col=(i,head)=>{ const out=[]; let on=false; (v||[]).forEach(r=>{ const t=r&&r[i]!=null?String(r[i]).trim():""; if(!on){ if(t===head) on=true; return; } if(t&&!out.includes(t)) out.push(t); }); return out; };
-  return {books:col(0,"Book"), sports:col(6,"Sport / league"), markets:col(8,"Bet type")};
+  const col=(i,head)=>{ const out=[]; let on=false, done=false; (v||[]).forEach(r=>{ if(done) return; const t=r&&r[i]!=null?String(r[i]).trim():""; if(!on){ if(t===head) on=true; return; } if(!t){ done=true; return; } if(!out.includes(t)) out.push(t); }); return out; };   // a list ends at its first blank cell (notes below it aren't items)
+  const kv={}; (v||[]).forEach(r=>{ const k=r&&r[12]!=null?String(r[12]).trim().toLowerCase():""; if(k) kv[k]=r[13]==null?"":String(r[13]).trim(); });
+  return {books:col(0,"Book"), sports:col(6,"Sport / league"), markets:col(8,"Bet type"), bars:parseBars(kv)};
 }
-function applySettings(st){ if(!st) return; if(st.books.length) BOOKS=st.books; if(st.sports.length) SPORTS=st.sports; if(st.markets.length) MARKETS=st.markets; }
+// ---- alert edge bars (Dec 24 2026, Kyle: "Do all of them" after the improvements review): the same numbers the scan uses (Settings M15:N21,
+// scan.py alert_min_ev). Every pick needs 2% for an alert; spreads and totals 2.5%; NBA 3%; FanDuel and DraftKings 5%; the highest bar that applies wins.
+let BARS={base:2, st:2.5, sports:["nba"], sportMin:3, books:["fanduel","draftkings"], bookMin:5, parlayMin:3};
+function parseBars(kv){
+  const n=(k,d)=>{ const x=num(kv[k]); return x!=null&&x>=0&&x<50?x:d; }, list=(k,d)=>kv[k]!=null&&kv[k]!==""?String(kv[k]).split("|").map(x=>x.trim().toLowerCase()).filter(Boolean):d;
+  return {base:n("alert edge min (%)",2), st:n("spread/total alert edge min (%)",2.5), sports:list("higher-bar sports (scan codes)",["nba"]), sportMin:n("higher-bar sports edge min (%)",3),
+    books:list("higher-bar books",["fanduel","draftkings"]).map(bookKey), bookMin:n("higher-bar books edge min (%)",5), parlayMin:n("parlay boost alert min ev (%)",3)};
+}
+function barNeed(p){ let b=Math.max(BARS.base,1.5); if(p.market==="Spread"||p.market==="Total") b=Math.max(b,BARS.st); if(BARS.sports.includes(String(p.sport||"").toLowerCase())) b=Math.max(b,BARS.sportMin);
+  if(BARS.books.includes(bookKey(p.book))) b=Math.max(b,BARS.bookMin); return b; }
+function barOk(p){ return p.edge!=null&&p.edge>=barNeed(p)-1e-9; }
+function applySettings(st){ if(!st) return; if(st.books.length) BOOKS=st.books; if(st.sports.length) SPORTS=st.sports; if(st.markets.length) MARKETS=st.markets; if(st.bars) BARS=st.bars; }
 
 function num(x){ if(x===""||x==null) return null; const n=Number(String(x).replace(/[$,%\s]/g,"")); return isFinite(n)?n:null; }
 function wagerBook(b){ b=String(b||"").trim(); const m=BOOKS.find(x=>x.toLowerCase()===b.toLowerCase()); return m||b; }
@@ -414,11 +431,16 @@ const PICKS_HIDE = [/^thescore/i, /^hard ?rock/i];
 function pickHidden(p){ const b=String(p.book||"").trim(); return PICKS_HIDE.some(r=>r.test(b)); }
 // When the best price is at a hidden book but the pick's 2nd book (Sharp_Scan U:W) still beats Pinnacle by 1.5%+, the pick shows at
 // the 2nd book instead, the same as the phone alert (scan.py ALERT_SECOND_BOOK; Dec 22, Kyle: "Use the 2nd book").
-function via2(p){ return pickHidden(p)&&!!p.book2&&!pickHidden({book:p.book2})&&p.price2!=null&&p.edge2!=null&&p.edge2>=1.5; }
+// With "My Telegram alerts" picked, a pick under its alert bar shows at the 2nd book too when that book clears its own bar (scan.py does the same).
+let EH_RULE="tg"; function setEhRule(r){ EH_RULE=r||"tg"; }   // the Picks tab's rule, set by the second script block (it keeps rule)
+function via2(p, r){ r=r||EH_RULE; if(!p.book2||pickHidden({book:p.book2})||p.price2==null||p.edge2==null) return false;
+  if(r==="tg") return (pickHidden(p)||!barOk(p))&&barOk(at2(p));
+  return pickHidden(p)&&p.edge2>=1.5; }
 function at2(p){ return Object.assign({},p,{book:p.book2,price:p.price2,edge:p.edge2}); }
+function bookName(k){ const b=BOOKS.find(x=>bookKey(x)===k); return b||k; }
 function upcoming(picks, rule, nowMs){
   const t=(RULES[rule]||RULES.C).test;
-  return picks.filter(p=>p.startMs&&p.startMs>nowMs&&!p.result&&p.price!=null&&(!pickHidden(p)||via2(p))&&t(via2(p)?at2(p):p));
+  return picks.filter(p=>p.startMs&&p.startMs>nowMs&&!p.result&&p.price!=null&&(!pickHidden(p)||via2(p,rule))&&t(via2(p,rule)?at2(p):p));
 }
 function pickKey(p){ return [p.event,p.market,p.sel,p.book].join("|"); }
 // find a pick's current row again (the scan re-sorts the tab every run)
@@ -844,7 +866,8 @@ function boostValue(o){
 // Pinnacle_Lines tab (A2:K): the scan's Pinnacle main lines and no-vig probability, rewritten every scan
 function boostPinParse(values){
   const out=[]; (values||[]).forEach(r=>{ if(!r||!r[5]) return; const fair=num(r[7]); if(!(fair>0&&fair<1)) return;
-    out.push({updated:r[0], sport:r[1], start:r[2], matchup:r[3], market:r[4], sel:r[5], pin:num(r[6]), fair, best:num(r[8]), book:r[9]||""}); });
+    out.push({updated:r[0], sport:r[1], start:r[2], matchup:r[3], market:r[4], sel:r[5], pin:num(r[6]), fair, best:num(r[8]), book:r[9]||"",
+      event:r[10+1]||"", side:r[12]||"", line:r[13]==null?"":r[13], startUtc:r[14]||"", books:[15,16,17,18,19,20,21,22,23].map(j=>num(r[j]))}); });
   return out;
 }
 function boostPinFind(rows, q, max){
@@ -867,6 +890,27 @@ function parseLife(values){
   return out;
 }
 function lifeKey(p){ return [p.event,p.market,p.side,String(p.logged).slice(0,16)].join("|"); }
+// ---- still live? (Dec 24 2026): Edge_Life says whether the newest scan still found each pick's edge (at any of your books) ----
+// {last: newest scan time seen in the tab, by: {ccKey: {present, lastSeen, gone}}}; the scan updates the tab on every scheduled run
+let live=null;
+function parseLive(values){
+  const by={}; let last=0;
+  (values||[]).forEach(r=>{ if(!r||!r[0]) return; const k=String(r[0]).split("|"); if(k.length<4) return;
+    const ls=parseLogged(r[5]), g=parseLogged(r[9]); last=Math.max(last,ls||0,g||0);
+    const key=ccKey(k[0],k[1],k[2],k[3]), prev=by[key], rec={present:String(r[8]).trim()==="Present", lastSeen:ls, gone:g};
+    if(!prev||(rec.lastSeen||0)>=(prev.lastSeen||0)) by[key]=rec; });
+  return {last, by};
+}
+function liveTag(p, nowMs){
+  const found=p.loggedMs?"Found "+agoText(p.loggedMs,nowMs):"";
+  if(!live||!live.last) return found?{cls:"mu",text:found}:null;
+  const r=live.by[ccKey(p.event,p.market,p.line,p.side)];
+  if(!r) return found?{cls:"mu",text:found}:null;
+  const at=t=>azText(t);
+  if(r.present&&r.lastSeen&&live.last-r.lastSeen<5*60e3) return {cls:"livetag on",text:(found?found+" · ":"")+"still there at the "+at(live.last)+" scan"};
+  if(!r.present&&r.gone) return {cls:"livetag off",text:(found?found+" · ":"")+"gone by the "+at(r.gone)+" scan",gone:true};
+  return found?{cls:"mu",text:found}:null;
+}
 function tmStats(list){
   const e=list.filter(p=>p.edge!=null), c=list.filter(p=>p.clv!=null), nx=list.filter(p=>p.life&&p.life.next!=null), g=list.filter(p=>p.life&&p.life.gone!=null).map(p=>p.life.gone).sort((a,b)=>a-b);
   const avg=a=>a.length?a.reduce((t,x)=>t+x,0)/a.length:null;
@@ -972,6 +1016,19 @@ function m2(n){ n=Math.round((Number(n)||0)*100)/100; return (n<0?"-$":"$")+(Num
 function agoText(ms, nowMs){ const m=Math.floor((nowMs-ms)/60000); if(m<1) return "just now"; if(m<60) return m+" min ago"; const h=Math.floor(m/60); return h<24?h+(h===1?" hr ago":" hrs ago"):Math.floor(h/24)+(h<48?" day ago":" days ago"); }
 
 // the suggested stake, step by step (same numbers as suggestedStake)
+// ---- book limits (Dec 24 2026): the newest Book_Limits row for a book (and sport, or All) caps the suggested bet, like the phone alert
+// (scan.py limit_stake): what wins at most that row's Implied Max Win at this price, or its Max Stake Shown when it has no max win.
+let limits={};   // bookKey|SPORT -> {win, stake, odds, date, note, row}
+function parseLimits(values){
+  const out={}; (values||[]).forEach((r,i)=>{ if(!r||!String(r[1]||"").trim()) return;
+    const key=bookKey(r[1])+"|"+(String(r[2]||"").trim().toUpperCase()||"ALL"), lifted=/lifted|no limit|removed/i.test(String(r[8]||""));
+    out[key]={win:lifted?null:num(r[7]), stake:lifted?null:num(r[6]), odds:num(r[4]), date:r[0], note:String(r[8]||""), row:i+2, book:String(r[1]).trim(), sport:String(r[2]||"").trim()||"All", lifted}; });
+  return out;
+}
+function limitFor(book, sport){ const k=bookKey(book), t=tag(sport).toUpperCase(); return limits[k+"|"+t]||limits[k+"|ALL"]||null; }
+function limitCap(book, sport, price){ const l=limitFor(book,sport); if(!l||l.lifted||price==null) return null; const b=toDec(price)-1;
+  const c=l.win>0?l.win/b:l.stake>0?l.stake:null; return c!=null&&c>0?{cap:Math.max(1,Math.floor(c)),lim:l}:null; }
+function capStake(stake, book, sport, price){ const c=limitCap(book,sport,price); return stake!=null&&c&&stake>c.cap?c.cap:stake; }
 function stakeWhy(price, edgePct, bank, cap){
   const stake=suggestedStake(price,edgePct,bank,cap); if(stake==null) return null;
   const b=toDec(price)-1, raw=bank*0.5*edgePct/100/b;
@@ -1184,6 +1241,8 @@ function applyData(d, fromPhone){
   if(d.bonus){ bonusCr=parseBonusCredits(d.bonus,2); bonusErr=""; } else { bonusErr=er.bonus||bonusErr; }
   if(d.circa) circa=parseCirca(d.circa);
   if(d.settings) applySettings(parseSettings(d.settings));
+  if(d.life) live=parseLive(d.life);
+  if(d.limits) limits=parseLimits(d.limits);
   fresh={at:d.at||Date.now(), phone:!!fromPhone};
 }
 async function load(force){
@@ -1192,13 +1251,13 @@ async function load(force){
     const t0=Date.now(), plan=wagersPlan(lastSnap,t0,force===true);
     const opt=r=>get(r).then(v=>({v}),e=>({e}));
     // asked for together, so EdgeHound sends them to your script as one request
-    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Calc!F2:O401"), stP=opt("Settings!A3:K40");
+    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Calc!F2:O401"), stP=opt("Settings!A3:N40"), elP=opt("Edge_Life!A2:J3000"), blP=opt("Book_Limits!A2:I1000");
     const [scan,wPart]=await Promise.all([get("Sharp_Scan!A2:X250"),get(`Wagers!A${plan.start}:AC5000`)]);
     let wv=wagersMerge(lastSnap,plan,wPart), full=plan.full;
     if(wv==null){ wv=await get("Wagers!A2:AC5000"); full=true; }   // rows moved higher up: read it all
     const lr=lastWagerRow(wv);
-    const [d,e,sk,sch,c,bn,cc,stg]=await Promise.all([dP,eP,skP,schP,cfP,bnP,ccP,stP]);
-    const data={at:Date.now(), fullAt:full?Date.now():lastSnap.fullAt, scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null, circa:cc.v||null, settings:stg.v||null,
+    const [d,e,sk,sch,c,bn,cc,stg,lf,bl]=await Promise.all([dP,eP,skP,schP,cfP,bnP,ccP,stP,elP,blP]);
+    const data={at:Date.now(), fullAt:full?Date.now():lastSnap.fullAt, scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null, circa:cc.v||null, settings:stg.v||null, life:lf.v||null, limits:bl.v||null,
       errs:{stats:d.e||e.e?errText(d.e||e.e):"", sched:sch.e?errText(sch.e):"", cf:c.e?errText(c.e):"", bonus:bn.e?errText(bn.e):""}};
     applyData(data,false); loadErr=""; loading=false;
     { const ms=Date.now()-t0, past=store.get("loadTimes",[]).concat([{at:Date.now(),ms,full}]).slice(-20); store.set("loadTimes",past);
@@ -1233,15 +1292,25 @@ function renderStats(){
 function renderRules(){
   const b=$("#rules"); b.textContent="";
   if(!RULES[rule]) rule="tg";
+  setEhRule(rule);
   const lab=el("label",null,"Show picks"), s=el("select"); s.id="p-rule"; lab.style.width="100%";
   Object.keys(RULES).forEach(k=>{const o=el("option",null,RULES[k].name+(/^[A-D]$/.test(k)?" ("+RULES[k].note+")":"")); o.value=k; s.append(o);});
   s.value=rule; s.onchange=()=>{rule=s.value; store.set("rule",rule); openForm=null; renderAll(); const n=$("#p-rule"); if(n) n.focus();};
   lab.append(s); b.append(lab);
+  { const sr=el("div","chseg"); [["value","Best value first"],["time","Starting soonest"]].forEach(([k,t])=>{ const c=el("button","chip",t); c.type="button"; c.setAttribute("aria-pressed",String(pickSort===k));
+      c.onclick=()=>{ pickSort=k; store.set("pickSort",k); renderRules(); renderPicks(); }; sr.append(c); }); b.append(sr); }
   b.append(el("div","rulenote",RULES[rule].note.charAt(0).toUpperCase()+RULES[rule].note.slice(1)+". Only games that haven't started."+(bankroll?" Bet = half Kelly on your $"+Math.round(bankroll).toLocaleString("en-US")+" bankroll, max $"+maxBet+".":"")));
   const nowMs=Date.now(), hid=picks.filter(p=>p.startMs&&p.startMs>nowMs&&!p.result&&p.price!=null&&pickHidden(p)&&!via2(p)).length;
-  b.append(el("div","rulenote","theScore and Hard Rock picks are hidden here"+(hid?" ("+hid+" open now)":"")+", unless the 2nd book still has a 1.5%+ edge, then the pick shows at that book. The scan still logs them, so Stats and the Edge tab keep tracking them."));
+  b.append(el("div","rulenote","theScore and Hard Rock picks are hidden here"+(hid?" ("+hid+" open now)":"")+", unless the 2nd book still has enough edge, then the pick shows at that book. The scan still logs them, so Stats and the Edge tab keep tracking them."));
 }
+// ---- sort (Dec 24 2026): best value first = the expected profit of the suggested bet (stake x edge), so soft-book picks with big edges
+// come to the top; or by start time. Picks gone at the last scan sink to the bottom either way. Kept on this phone.
+let pickSort=store.get("pickSort","value");
+function pickValue(p){ const v=via2(p)?at2(p):p, sw=stakeWhy(v.price,v.edge,bankroll||3500,maxBet); if(!sw) return 0; return capStake(sw.stake,v.book,p.sport,v.price)*v.edge/100; }
+function sortPicks(list){ const now=Date.now(), gone=p=>{ const t=liveTag(p,now); return t&&t.gone&&!(p.placed||p.placed2)?1:0; };
+  return list.slice().sort((a,b)=>gone(a)-gone(b)||(pickSort==="time"?(a.startMs-b.startMs):(pickValue(b)-pickValue(a)||a.startMs-b.startMs))); }
 function renderPicks(){
+  setEhRule(rule);
   const box=$("#picks"); box.textContent="";
   const list=upcoming(picks,rule,Date.now());
   if(focusPick){   // opened from a phone alert: make sure that pick shows, even when your rule leaves it out
@@ -1252,7 +1321,7 @@ function renderPicks(){
     } else if(!f&&fresh) box.append(el("div","mu focusnote","The pick from your alert isn't in the newest scan yet. Tap Refresh in a minute."));
   }
   if(!list.length) box.append(pickEmpty());
-  else list.forEach(p=>box.append(pickCard(p)));
+  else sortPicks(list).forEach(p=>box.append(pickCard(p)));
   const fc=box.querySelector(".card.focus");
   if(fc&&!focusDone){ focusDone=true; setTimeout(()=>fc.scrollIntoView({block:"center",behavior:"smooth"}),60); }
 }
@@ -1281,7 +1350,7 @@ function pickEmpty(){
 function stakeNote(w){
   const box=el("div","live"), k=v=>"$"+Math.round(v).toLocaleString("en-US");
   box.append(el("div",null,"Half Kelly: your "+k(w.bank)+" bankroll × "+edgeTxt(w.edge).replace("+","")+" edge × ½ ÷ "+w.b+" (what $1 wins at this price) = "+m2(w.raw)+"."));
-  box.append(el("div",null,w.capped?"That's over your $"+w.cap+" max bet (Dashboard F29), so it's capped at $"+w.stake+".":w.floored?"That rounds to less than $5, so it's the $5 minimum.":"Rounded to the nearest $5: $"+w.stake+"."));
+  box.append(el("div",null,w.limited?"Your "+w.limited.lim.book+" limit"+(w.limited.lim.sport!=="All"?" for "+w.limited.lim.sport:"")+" ("+(w.limited.lim.win>0?"wins up to "+usd0(w.limited.lim.win):"max stake "+usd0(w.limited.lim.stake))+", from Book limits under Stats > Money) caps it at $"+w.stake+".":w.capped?"That's over your $"+w.cap+" max bet (Dashboard F29), so it's capped at $"+w.stake+".":w.floored?"That rounds to less than $5, so it's the $5 minimum.":"Rounded to the nearest $5: $"+w.stake+"."));
   box.append(el("div","mu","Bankroll is your Dashboard's Total Bankroll. Edge is the pick's edge over Pinnacle's no-vig price at the scan. Your phone alert uses the same math."));
   return box;
 }
@@ -1292,14 +1361,16 @@ function pickCard(p){
   if(p.loggedMs&&p.loggedMs>seenBefore) l.append(el("span","new","New"));
   top.append(l, el("span",null,azText(p.startMs,true)));
   c.append(top, el("div","sel",p.sel), el("div","mu",p.matchup));
+  { const lt=liveTag(p,Date.now()); if(lt){ c.append(el("div",lt.cls,lt.text)); if(lt.gone&&!(p.placed||p.placed2)) c.classList.add("gone"); } }
   const pr=el("div","price"); const a=el("span"); a.append(el("b",null,amer(sp))," "+sb); pr.append(a);
   pr.append(el("span",null,"Edge "+(se!=null?edgeTxt(se):"+?%")));
   { const ct=circaTag(p,v2?p.price2:null); if(ct) pr.append(ct); }
-  const sw=stakeWhy(sp,se,bankroll,maxBet);
+  const sw=stakeWhy(sp,se,bankroll,maxBet), lc=sw?limitCap(sb,p.sport,sp):null;
+  if(sw&&lc&&sw.stake>lc.cap){ sw.limited=lc; sw.stake=lc.cap; }
   if(sw){ const sv=el("button","why"); sv.type="button"; sv.setAttribute("aria-expanded",String(!!stakeOpen[key])); sv.setAttribute("aria-label","Bet $"+sw.stake+". Show how this stake is worked out");
     sv.append("Bet ",el("b",null,"$"+sw.stake)); sv.onclick=()=>{ stakeOpen[key]=!stakeOpen[key]; renderPicks(); }; pr.append(sv); }
   const w=walkAway(p.fair); if(w!=null) pr.append(el("span",null,"Bet down to "+amer(w)));
-  if(v2) pr.append(el("span",null,"Best was "+p.book+" "+amer(p.price)+" (hidden)"));
+  if(v2) pr.append(el("span",null,"Best was "+p.book+" "+amer(p.price)+(pickHidden(p)?" (hidden)":" (under its "+barNeed(p)+"% bar)")));
   else if(p.book2&&p.price2!=null) pr.append(el("span",null,"2nd: "+p.book2+" "+amer(p.price2)));
   c.append(pr);
   if(sw&&stakeOpen[key]) c.append(stakeNote(sw));
@@ -1491,7 +1562,7 @@ function logForm(p){
   const v2=via2(p);   // best price at a hidden book: only the 2nd book is offered
   (v2?[]:[["1",p.book+" "+amer(p.price)]]).concat(has2?[["2",p.book2+" "+amer(p.price2)]]:[]).forEach(([v,t])=>{const o=el("option",null,t);o.value=v;bookSel.append(o);});
   const lb=el("label","full","Book"); lb.append(bookSel);
-  const odds=inp("Odds you got",String(v2?p.price2:p.price),"decimal",true), stake=inp("Stake ($)",String(suggestedStake(v2?p.price2:p.price,v2?p.edge2:p.edge,bankroll,maxBet)??unit),"decimal");
+  const odds=inp("Odds you got",String(v2?p.price2:p.price),"decimal",true), stake=inp("Stake ($)",String(capStake(suggestedStake(v2?p.price2:p.price,v2?p.edge2:p.edge,bankroll,maxBet),v2?p.book2:p.book,p.sport,v2?p.price2:p.price)??unit),"decimal");
   const line=inp("Line",String(ownLine(p)??0),"decimal",true); if(p.market==="Moneyline") line.classList.add("hidden");
   const bonus=inp("Bonus bet part ($)","","decimal"); bonus.querySelector("input").placeholder="0";
   const bnote=el("p","mu full","Leave bonus blank for an all-cash bet. If you lose, only the cash part counts as lost."); bnote.style.margin="0";
@@ -1502,7 +1573,7 @@ function logForm(p){
   const key=pickKey(p), oin=odds.querySelector("input"), sin=stake.querySelector("input"), rbox=el("div","live full hidden"); let stakeTouched=false;
   sin.addEventListener("input",()=>{ stakeTouched=true; });
   const lin=line.querySelector("input");
-  const recalc=()=>{ const rc=showRecheck(rbox,p,key,oin.value,bookSel.value==="2"?p.book2:p.book,lin.value); if(rc&&rc.stake!=null&&!stakeTouched) sin.value=String(rc.stake); };
+  const recalc=()=>{ const bk=bookSel.value==="2"?p.book2:p.book, rc=showRecheck(rbox,p,key,oin.value,bk,lin.value); if(rc&&rc.stake!=null&&!stakeTouched) sin.value=String(capStake(rc.stake,bk,p.sport,num(oin.value))); };
   oin.addEventListener("input",recalc); lin.addEventListener("input",()=>{ recalc(); if(!sameLine(lin.value,ownLine(p))) pinLinesFresh(recalc); });
   if(p.market!=="Moneyline") pinLinesFresh(recalc);
   bookSel.onchange=()=>{ const two=bookSel.value==="2"; oin.value=String(two?p.price2:p.price); recalc(); };
@@ -2225,6 +2296,40 @@ function statsMoney(box, m){
     if(hasGap) box.append(el("p","sub","Gap is what you typed on the Settings tab as each book's real balance, minus what your tracker expects. Anything but $0 means a bet, bonus or transfer is missing or typed wrong."));
     box.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]].concat(hasGap?[["Gap","gap",1]]:[]),r=>r.total)); }
   { const bb=el("div"); bb.id="bonusview"; box.append(bb); renderBonus(); }
+  { const lb=el("div"); lb.id="limitsview"; box.append(lb); renderLimits(); }
+}
+// ---- Book limits (Dec 24 2026): record the biggest bet a book allowed; the newest row per book (and sport, or All) caps suggested bets ----
+let limForm=false, limBusy=false, limMsg="";
+const LIM_SPORTS=["All","NFL","NCAAF","NBA","NCAAB","NHL","AHL","EPL","MLS","Euroleague","Soccer"];
+function renderLimits(){
+  const box=$("#limitsview"); if(!box) return; box.textContent="";
+  box.append(el("h2",null,"Book limits"));
+  const list=Object.values(limits).sort((a,b)=>a.book.localeCompare(b.book)||a.sport.localeCompare(b.sport));
+  box.append(el("p","sub",list.length?"The newest limit for each book and sport. Suggested bets on picks and phone alerts are cut so they win no more than the max win (or stake no more than the max stake). Save a row with \"Limit lifted\" ticked to remove one.":"No limits saved. When a book won't take your full bet, save what it allowed here, and suggested bets at that book will stay under it."));
+  if(list.length) box.append(tableOf(list.map(l=>({book:l.book, sport:l.sport, win:l.lifted?"lifted":l.win>0?usd0(l.win):"–", stake:l.lifted?"":l.stake>0?usd0(l.stake):"–"})),[["Book","book"],["Sport","sport"],["Max win","win"],["Max stake","stake"]]));
+  if(!limForm){ const b=el("button","btn alt","Add a limit"); b.type="button"; b.onclick=()=>{ limForm=true; limMsg=""; renderLimits(); }; box.append(b); if(limMsg) box.append(el("p","ok",limMsg)); return; }
+  const f=el("form","log"), bk=el("select"), sp=el("select");
+  BOOKS.forEach(x=>{ const o=el("option",null,x); o.value=x; bk.append(o); }); LIM_SPORTS.forEach(x=>{ const o=el("option",null,x); o.value=x; sp.append(o); });
+  const lb=el("label",null,"Book"); lb.append(bk); const ls=el("label",null,"Sport"); ls.append(sp);
+  const odds=inp("Odds of the bet",""," decimal".trim(),true), mx=inp("Most it let you bet ($)","","decimal"), note=inp("Note","","text"); note.classList.add("full");
+  const lift=el("label","chk full"), li=el("input"); li.type="checkbox"; lift.append(li,"Limit lifted (the book takes full bets again)");
+  const out=el("div","mu full"), msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Save limit"), cancel=el("button","btn alt","Cancel");
+  save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ limForm=false; renderLimits(); }; row.append(save,cancel);
+  const calc=()=>{ const o=num(val(odds)), m=num(val(mx)); out.textContent=li.checked?"":o&&Math.abs(o)>=100&&m>0?"That's a max win of "+usd0(m*(toDec(o)-1))+".":""; };
+  [odds,mx].forEach(x=>x.querySelector("input").addEventListener("input",calc)); li.addEventListener("change",calc);
+  f.append(lb,ls,odds,mx,out,note,lift,row,msg);
+  f.onsubmit=async ev=>{ ev.preventDefault(); if(limBusy) return;
+    const o=num(val(odds)), m=num(val(mx));
+    if(!li.checked&&!(o&&Math.abs(o)>=100&&m>0)){ msg.textContent="Enter the odds (like -110 or +150) and the most it let you bet."; return; }
+    const win=li.checked?"":Math.round(m*(toDec(o)-1)*100)/100;
+    const rowV=[Math.floor(azSerial(Date.now())), bk.value, sp.value, "", li.checked?"":o, "", li.checked?"":m, win, (li.checked?"lifted ":"")+val(note)];
+    limBusy=true; save.disabled=true; msg.textContent="Saving…";
+    try{ await saveChange("limit","limit",bk.value+" limit",{append:{range:"Book_Limits!A1:A1000",first:1,max:1000,full:"Book_Limits is full past row 1000."},writes:[{range:"Book_Limits!A{r}:I{r}",values:[rowV]}]});
+      const key=bookKey(bk.value)+"|"+sp.value.toUpperCase(); limits[key]={win:li.checked?null:win, stake:li.checked?null:m, odds:o, note:val(note), book:bk.value, sport:sp.value, lifted:li.checked};
+      limForm=false; limMsg="Saved: "+bk.value+(sp.value!=="All"?" "+sp.value:"")+(li.checked?" limit lifted.":" max win "+usd0(win)+"."); renderLimits(); renderPicks(); }
+    catch(e){ msg.textContent=errText(e)+partNote("Book_Limits"); save.disabled=false; }
+    limBusy=false; };
+  box.append(f);
 }
 
 // ---- Bonus bets by book: what you got (Bonus_Bets tab) against the bonus part of your stakes on Wagers ----
@@ -2444,7 +2549,7 @@ let boostPinRows=null, boostPinErr="", boostPinBusy=false, boostPinPick=null, bo
 const boostSaved=store.get("boost",{});
 async function boostLoadPin(force){
   if(boostPinBusy||!mcp||(boostPinRows&&!force)) return; boostPinBusy=true; boostPinErr="";
-  try{ boostPinRows=boostPinParse(await get("Pinnacle_Lines!A2:K1500")); }catch(e){ boostPinErr=errText(e); }
+  try{ boostPinRows=boostPinParse(await get("Pinnacle_Lines!A2:X1500")); }catch(e){ boostPinErr=errText(e); }
   boostPinBusy=false; boostSearch();
 }
 function bInp(id,lbl,v,signed,cls){ const l=inp(lbl,v==null?"":String(v),"decimal",signed); l.querySelector("input").id=id; if(cls) l.classList.add(cls); return l; }
@@ -2454,6 +2559,8 @@ const boostVal=id=>{ const e=document.getElementById(id); return e?(e.type==="ch
 function renderBoost(){
   if(boostBuilt) return; boostBuilt=true;
   const box=$("#boost"); box.textContent="";
+  { const pv=el("div"); pv.id="pbview"; box.append(pv); }
+  box.append(el("h2",null,"Check one boost by hand"));
   box.append(el("p","mu","Check a boost before you use it. It compares the boosted price with Pinnacle's no-vig fair price, the same way the scan finds edge."));
   box.append(el("h2",null,"1. Fair price"));
   const f1=el("div","log"); f1.style.borderTop="0"; f1.style.marginTop="0"; f1.style.paddingTop="0";
@@ -2482,6 +2589,173 @@ function renderBoost(){
   $("#b-q").addEventListener("input",()=>{ boostPinPick=null; boostSearch(); });
   $("#b-q").addEventListener("focus",()=>boostLoadPin());
   boostSearch(); boostCalc();
+}
+// ---- Your boosts (Dec 24 2026, Kyle: "input on the app what parlay boosts I have available at each sports book and when it expires and what
+// the max bet is and it would then alert me"). Boosts live on the Parlay_Boosts tab. Every scheduled scan prices each open boost against
+// Pinnacle (scan.py check_parlay_boosts) and sends a phone alert when it finds a parlay or single worth betting. Here you add boosts, see the
+// best bet for each one right now (worked out on this phone from Pinnacle_Lines and Props_Lines, the same way), log it, and mark it used.
+// Parlay EV = chance every leg wins (Pinnacle no-vig, legs from different games) x (1 + (parlay decimal - 1) x (1 + boost)) - 1.
+const PB_TAB="Parlay_Boosts", PB_LINE_BOOKS=["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet","Hard Rock Bet"];
+const PB_PROP_BOOKS=["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet"];
+let pbRows=null, pbErr="", pbBusy=false, pbForm=false, pbMsg="", pbProps=null, pbAt=0, pbLog=null, pbBonus=store.get("pbBonus",{book:"",amt:"",legs:"1"});
+function pbTime(s){ const m=String(s||"").trim().match(/^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d?):(\d\d))?/); if(m) return Date.UTC(+m[1],m[2]-1,+m[3],m[4]!=null?+m[4]:23,m[5]!=null?+m[5]:59)-AZ_OFFSET_H*3600e3;
+  const u=String(s||"").trim().match(/^(\d\d?)\/(\d\d?)\/(\d{2,4})(?:\s+(\d\d?):(\d\d)(?::\d\d)?\s*([AP]M)?)?/i); if(!u) return null; let h=u[4]!=null?+u[4]:23; const mi=u[5]!=null?+u[5]:59;
+  if(u[6]){ h=h%12+(/p/i.test(u[6])?12:0); } const y=+u[3]<100?2000+ +u[3]:+u[3]; return Date.UTC(y,u[1]-1,+u[2],h,mi)-AZ_OFFSET_H*3600e3; }
+function parsePB(values){
+  return (values||[]).map((r,i)=>{ r=r||[]; const c=k=>r[k]==null?"":String(r[k]).trim();
+    return {row:i+2, book:c(1), boost:num(c(2)), nmin:num(c(3)), nmax:num(c(4)), mlo:num(c(5)), mtot:num(c(6)), maxBet:num(c(7)), expires:c(8), expMs:pbTime(c(8)), sports:c(9),
+      status:c(10), note:c(11), checked:c(12), bestNow:c(13), bestEv:num(c(14)), kind:/^single/i.test(c(18))?"single":"parlay", bets:c(19).toLowerCase()||"both"}; }).filter(b=>b.book);
+}
+function pbIsOpen(b, nowMs){ return (!b.status||/^open$/i.test(b.status))&&!(b.expMs&&b.expMs<=nowMs); }
+function pbGameLegs(rows){ const out=[]; (rows||[]).forEach(r=>{ if(!r.event||!(r.fair>0&&r.fair<1)) return; (r.books||[]).forEach((us,j)=>{ if(us==null||Math.abs(us)<100) return;
+    out.push({event:r.event, sport:String(r.sport||"").toLowerCase(), matchup:r.matchup, market:r.market, line:r.line, side:r.side, sel:r.sel, book:PB_LINE_BOOKS[j], us, dec:toDec(us), fair:r.fair, startMs:Date.parse(r.startUtc)||null, prop:false}); }); });
+  return out; }
+function pbPropLegs(values){ const out=[], now=Date.now(); (values||[]).forEach(r=>{ if(!r||!r[3]) return; const upd=parseLogged(r[0]), fair=num(r[8]); if(!upd||now-upd>100*60e3||!(fair>0&&fair<1)) return;
+    for(let j=0;j<PB_PROP_BOOKS.length;j++){ const us=num(r[9+j]); if(us==null||Math.abs(us)<100) continue;
+      out.push({event:r[3], sport:"nba", matchup:r[1], market:r[4], line:r[6], side:r[7], player:r[5], sel:r[5]+" "+r[7]+" "+r[6]+" "+r[4], book:PB_PROP_BOOKS[j], us, dec:toDec(us), fair, startMs:Date.parse(r[2])||null, prop:true}); } });
+  return out; }
+function pbLegsFor(b, legs, nowMs){ const sp=String(b.sports||"").toLowerCase().split(/[|,\/]/).map(x=>x.trim()).filter(Boolean), lo=b.mlo!=null&&Math.abs(b.mlo)>=100?toDec(b.mlo):null;
+  return legs.filter(x=>bookKey(x.book)===bookKey(b.book)&&x.startMs&&x.startMs-nowMs>=10*60e3&&(lo==null||x.dec>=lo-1e-9)&&(!sp.length||sp.includes(x.sport)||sp.includes(tag(x.sport).toLowerCase()))&&
+    (b.bets.startsWith("prop")?x.prop:b.bets.startsWith("game")?!x.prop:true)); }
+function pbCombos(pool, nmin, nmax, score){
+  const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
+  const per={}, top=[]; Object.values(best).sort((a,b)=>b.fair*b.dec-a.fair*a.dec).forEach(x=>{ if(top.length>=16||(per[x.event]||0)>=2) return; per[x.event]=(per[x.event]||0)+1; top.push(x); });
+  let out=null; const pick=[];
+  const walk=(start,n)=>{ if(pick.length===n){ const ev=new Set(pick.map(x=>x.event)); if(ev.size<n) return; const r=score(pick); if(r&&(!out||r.score>out.score)) out=Object.assign({legs:pick.slice()},r); return; }
+    for(let i=start;i<top.length;i++){ if(pick.some(x=>x.event===top[i].event)) continue; pick.push(top[i]); walk(i+1,n); pick.pop(); } };
+  for(let n=Math.max(1,nmin);n<=Math.min(nmax,6);n++) walk(0,n);
+  return out; }
+function pbBest(b, legs, nowMs){
+  const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2), nmax=single?1:Math.max(nmin,b.nmax||nmin), boost=(b.boost||0)/100, tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null;
+  return pbCombos(pbLegsFor(b,legs,nowMs),nmin,nmax,ls=>{ const pf=ls.reduce((t,x)=>t*x.fair,1), pd=ls.reduce((t,x)=>t*x.dec,1); if(tot&&pd<tot) return null;
+    const pay=1+(pd-1)*(1+boost), ev=pf*pay-1; return {score:ev, ev, pd, pay, pf}; }); }
+function pbStake(ev, pay, cap){ if(!(ev>0)||!(pay>1)) return null; const lim=Math.min(...[cap,maxBet].filter(x=>x>0)); let s=Math.min((bankroll||3500)*0.5*ev/(pay-1), lim);
+  s=s>=5?5*Math.round(s/5):Math.max(1,Math.floor(s)); return Math.max(1,Math.min(s,Math.floor(lim))); }
+function pbAllLegs(){ return pbGameLegs(boostPinRows).concat(pbProps||[]); }
+async function pbLoad(force){
+  if(pbBusy||!mcp||(!force&&pbRows&&Date.now()-pbAt<3*60e3)) return; pbBusy=true; pbErr=""; renderPB();
+  try{ const [rows,props]=await Promise.all([get(PB_TAB+"!A2:T200"),get("Props_Lines!A2:Q3000").catch(()=>[])]); pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbAt=Date.now(); }
+  catch(e){ pbErr=errText(e); }
+  pbBusy=false; boostLoadPin(true).then(()=>renderPB());
+  renderPB();
+}
+function pbLegText(x){ return (x.prop?x.sel:plLegText({sel:cleanSel(x.sel,x.market),market:x.market,line:x.market==="Spread"?ownLine({market:x.market,sel:x.sel,line:x.line,side:x.side}):x.line}))+" "+amer(x.us); }
+function pbHead(b){ return b.book+" · "+(b.boost!=null?b.boost+"% ":"")+(b.kind==="single"?"profit boost":"parlay boost"+(b.nmin?" · "+b.nmin+(b.nmax&&b.nmax>b.nmin?"-"+b.nmax:"")+" legs":""))+(b.maxBet?" · max "+usd0(b.maxBet):""); }
+function renderPB(){
+  const box=$("#pbview"); if(!box) return; box.textContent="";
+  box.append(el("h2",null,"Your boosts"));
+  if(!pbRows){ box.append(el("p","empty",pbErr||"Loading your boosts…")); if(!pbErr) pbLoad(); return; }
+  const now=Date.now(), open=pbRows.filter(b=>pbIsOpen(b,now)), legs=pbAllLegs();
+  box.append(el("p","sub",open.length?"Each scan looks for the best bet for every boost here and sends a phone alert when one is worth "+BARS.parlayMin+"%+ in expected value. Same game parlays aren't priced (legs from one game move together).":"Add the boosts your books give you. Each scan then looks for a bet that makes each one worth taking and sends you a phone alert."));
+  open.forEach(b=>box.append(pbCard(b,legs,now)));
+  if(pbMsg) box.append(el("p","ok",pbMsg));
+  if(!pbForm){ const r=el("div","row"), a=el("button","btn alt","Add a boost"); a.type="button"; a.onclick=()=>{ pbForm=true; pbMsg=""; renderPB(); }; r.append(a);
+    const rf=el("button","btn alt","Refresh prices"); rf.type="button"; rf.onclick=()=>pbLoad(true); r.append(rf); box.append(r); }
+  else box.append(pbAddForm());
+  box.append(pbBonusCard(legs,now));
+}
+function pbCard(b, legs, now){
+  const c=el("div","card"); c.append(el("div","sel",pbHead(b)));
+  c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.sports?" · "+b.sports:"")+(b.bets!=="both"?" · "+(b.bets.startsWith("prop")?"props only":"game lines only"):"")+(b.note?" · "+b.note:"")));
+  const best=legs.length?pbBest(b,legs,now):null;
+  if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
+  else { const stake=pbStake(best.ev,best.pay,b.maxBet), good=best.ev*100>=BARS.parlayMin;
+    const l=el("div"); best.legs.forEach(x=>l.append(el("div",null,(best.legs.length>1?"• ":"")+pbLegText(x)+(x.prop?"":" ("+x.matchup+")")))); c.append(l);
+    c.append(el("div",good?"ok":"mu",(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?" · bet $"+stake:"")+(good?"":" (under your "+BARS.parlayMin+"% bar)")));
+    if(good){ const r=el("div","row"), lg=el("button","btn","Log this bet"); lg.type="button"; lg.onclick=()=>{ pbLog={row:b.row, best, stake}; renderPB(); }; r.append(lg); c.append(r); }
+    if(pbLog&&pbLog.row===b.row) c.append(pbLogForm(b,pbLog)); }
+  const r2=el("div","row"), used=el("button","btn alt","Mark used"), rm=el("button","btn alt","Remove"), msg=el("div");
+  used.type=rm.type="button"; used.onclick=()=>pbSetStatus(b,"Used",msg); rm.onclick=()=>pbSetStatus(b,"Removed",msg); r2.append(used,rm); c.append(r2,msg);
+  return c;
+}
+async function pbSetStatus(b, st, msg){ if(busy) return; busy=true; msg.textContent="Saving…";
+  try{ await saveChange("boost","pb"+b.row,b.book+" boost "+st.toLowerCase(),{checks:[{range:`${PB_TAB}!B${b.row}:B${b.row}`,col:0,is:[b.book],msg:"the boost moved on the sheet. Tap Refresh prices."}],writes:[{range:`${PB_TAB}!K${b.row}`,values:[[st]]}]});
+    b.status=st; pbMsg=b.book+" boost marked "+st.toLowerCase()+"."; busy=false; renderPB(); }
+  catch(e){ busy=false; msg.textContent=errText(e); } }
+function pbLogForm(b, lg){
+  const f=el("form","log"), single=lg.best.legs.length===1, us=decToAmer(lg.best.pay);
+  const odds=inp("Boosted odds you got",String(us),"decimal",true), stake=inp("Stake ($)",String(lg.stake||""),"decimal");
+  const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Log to Wagers"), cancel=el("button","btn alt","Cancel");
+  save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ pbLog=null; renderPB(); }; row.append(save,cancel);
+  f.append(odds,stake,el("p","mu full","Logged as one Wagers row at the boosted odds, with each leg saved so its closing line gives this bet a CLV. The boost is marked used."),row,msg);
+  f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return; const o=num(val(odds)), st=num(val(stake));
+    if(!(o&&Math.abs(o)>=100)){ msg.textContent="Enter odds like +350."; return; } if(!(st>0)){ msg.textContent="Enter a stake."; return; }
+    busy=true; save.disabled=true; msg.textContent="Saving…";
+    try{ const res=await pbSaveBet(b, lg.best.legs, o, st, 0); pbLog=null; busy=false; pbMsg=res.queued?"Saved on this phone; it goes to Wagers when you're back online (the legs and the used mark need signal, so check them then).":"Logged: "+b.book+" "+(single?pbLegText(lg.best.legs[0]):lg.best.legs.length+"-leg parlay")+" at "+amer(o)+", "+m2(st)+". Boost marked used.";
+      b.status=res.queued?b.status:"Used"; renderPB(); load(); }
+    catch(e){ busy=false; msg.textContent=errText(e)+partNote(); save.disabled=false; } };
+  return f;
+}
+// one Wagers row for the bet, then its legs on Parlay_Legs (tied to that row) and the boost's Used mark; bonus = the bonus-bet part of the stake
+async function pbSaveBet(b, legs, odds, stake, bonus){
+  const single=legs.length===1, x0=legs[0], plLegs=legs.map(x=>({sel:x.prop?x.sel:cleanSel(x.sel,x.market), market:x.prop?"Prop":x.market, line:x.prop?null:(x.market==="Spread"?ownLine({market:x.market,sel:x.sel,line:x.line,side:x.side}):x.line), matchup:x.matchup, sport:x.sport}));
+  const sport=single?wagerSport(x0.sport):plSport(plLegs)||"Other";
+  const o={dateSerial:betDateSerial(Date.now()), book:wagerBook(b.book), sport, matchup:single?x0.matchup:plMatchup(plLegs,false),
+    sel:(single?(x0.prop?x0.sel:cleanSel(x0.sel,x0.market)):plSel(plLegs,false))+(single&&!x0.prop?"":(b.boost?" ("+b.boost+"% boost)":"")+(bonus>0?" (bonus bet)":"")),   // a single game-line bet keeps a plain selection so the scan can grade it and take its closing line
+    market:single?(x0.prop?"Prop":x0.market):"Parlay", line:single&&!x0.prop&&x0.market!=="Moneyline"?Number(plLegs[0].line):0, odds, stake, bonus};
+  const startMax=Math.max(...legs.map(x=>x.startMs||0)), writes=[{range:"Wagers!A{r}:L{r}",values:[wagerRow(o)]}];
+  if(bonus>0) writes.push({range:"Wagers!Z{r}",values:[[bonus]]});
+  if(startMax>0) writes.push({range:"Wagers!Y{r}",values:[[azSerial(startMax)]]});
+  const res=await saveChange("bet","boost"+(b.row||"bonus"),o.sel+" "+amer(odds)+" at "+o.book+", "+m2(stake),{append:{range:"Wagers!A1:A5000",first:1,max:5000,full:"Wagers is full past row 5000."},writes,readBack:["Wagers!E{r}:F{r}"]});
+  if(res.queued||!res.row) return res;
+  const logged=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
+  const rows=legs.map((x,i)=>[res.row, logged, o.book, amer(odds), i+1, x.event, x.sport, x.matchup, x.market, x.side, x.line, x.prop?x.player:x.sel, amer(x.us), new Date(x.startMs).toISOString().slice(0,19)+"Z", "", ""]);
+  const w2=[{range:"Parlay_Legs!A{r}:P{rEnd}",values:rows}];
+  if(b.row) w2.push({range:`${PB_TAB}!K${b.row}`,values:[["Used"]]});
+  try{ await runTx({append:{range:"Parlay_Legs!A1:A2000",first:1,rows:rows.length,max:2000,full:"Parlay_Legs is full past row 2000."},writes:w2}); }
+  catch(e){ throw {message:"the bet is on Wagers (row "+res.row+"), but its legs didn't save ("+errText(e)+"), so it won't get a CLV."}; }
+  return res;
+}
+function pbAddForm(){
+  const f=el("form","log"), bk=el("select"); BOOKS.forEach(x=>{ const o=el("option",null,x); o.value=x; bk.append(o); });
+  const lb=el("label",null,"Book"); lb.append(bk);
+  const kind=bSel("pb-kind","Boost type",[["parlay","Parlay boost"],["single","Profit boost (one bet)"]],"parlay"), bets=bSel("pb-bets","Bets",[["both","Game lines and props"],["game","Game lines only"],["props","Props only"]],"both");
+  const pct=inp("Boost (%)","","decimal"), nmin=inp("Legs needed","3","decimal"), nmax=inp("Most legs (blank = same)","","decimal"), mlo=inp("Each leg at least (odds, blank = any)","","decimal",true);
+  const mtot=inp("Parlay at least (odds, blank = any)","","decimal",true), mx=inp("Max bet ($)","","decimal");
+  const exp=el("label",null,"Expires"), ei=el("input"); ei.type="datetime-local"; ei.value=new Date(Date.now()).toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,10)+"T23:59"; exp.append(ei);
+  const sp=inp("Sports (blank = any, like NBA)","","text"), note=inp("Note","","text");
+  const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Save boost"), cancel=el("button","btn alt","Cancel");
+  save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ pbForm=false; renderPB(); }; row.append(save,cancel);
+  const ks=kind.querySelector("select"), sync=()=>{ const s=ks.value==="single"; [nmin,nmax,mtot].forEach(x=>x.classList.toggle("hidden",s)); }; ks.addEventListener("change",sync); sync();
+  f.append(lb,kind,bets,pct,nmin,nmax,mlo,mtot,mx,exp,sp,note,row,msg);
+  f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return;
+    const p=num(val(pct)), single=ks.value==="single", n1=single?1:num(val(nmin)), n2=num(val(nmax)), lo=num(val(mlo)), to=num(val(mtot)), m=num(val(mx));
+    if(!(p>0)){ msg.textContent="Enter the boost, like 30 for 30%."; return; }
+    if(!single&&!(n1>=2&&n1<=6)){ msg.textContent="Legs needed has to be 2 to 6."; return; }
+    if(lo!=null&&Math.abs(lo)<100||to!=null&&Math.abs(to)<100){ msg.textContent="Odds look like -200 or +300 (or leave them blank)."; return; }
+    if(!ei.value){ msg.textContent="Pick when the boost expires."; return; }
+    const now=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
+    const rowV=[now, bk.value, p, single?1:n1, single?1:(n2&&n2>=n1?n2:""), lo==null?"":lo, single||to==null?"":to, m==null?"":m, ei.value.replace("T"," "), val(sp), "Open", val(note), "", "", "", "", "", "", single?"Single":"Parlay", ks&&$("#pb-bets").value==="props"?"Props":$("#pb-bets").value==="game"?"Game lines":"Both"];
+    busy=true; save.disabled=true; msg.textContent="Saving…";
+    try{ const res=await saveChange("boost","pbnew",bk.value+" "+p+"% boost",{append:{range:PB_TAB+"!A1:A200",first:1,max:200,full:"Parlay_Boosts is full past row 200."},writes:[{range:PB_TAB+"!A{r}:T{r}",values:[rowV]}]});
+      busy=false; pbForm=false; pbMsg="Saved: "+bk.value+" "+p+"% "+(single?"profit":"parlay")+" boost. The next scan checks it."; pbRows=null; pbLoad(true); }
+    catch(e){ busy=false; msg.textContent=errText(e); save.disabled=false; } };
+  return f;
+}
+// ---- best use of a bonus bet: you don't get the stake back, so the value is chance to win x (decimal - 1) x amount; longer prices keep more of it ----
+function pbBonusCard(legs, now){
+  const c=el("div","card"); c.append(el("div","sel","Best use of a bonus bet"));
+  const bk=el("select"); BOOKS.forEach(x=>{ const o=el("option",null,x+(bonusLeft(x)&&bonusLeft(x).left>0?" ("+m2(bonusLeft(x).left)+" bonus)":"")); o.value=x; bk.append(o); });
+  const withB=BOOKS.find(x=>bonusLeft(x)&&bonusLeft(x).left>0); bk.value=pbBonus.book&&BOOKS.includes(pbBonus.book)?pbBonus.book:(withB||BOOKS[0]);
+  const lb=el("label",null,"Book"); lb.append(bk);
+  const amt=inp("Bonus bet ($)",pbBonus.amt||(bonusLeft(bk.value)?String(bonusLeft(bk.value).left):""),"decimal"), lg=bSel("pb-bl","Bet",[["1","Single bet"],["2","2-leg parlay"],["3","3-leg parlay"]],pbBonus.legs||"1");
+  const f=el("div","log"); f.append(lb,amt,lg); c.append(f);
+  const out=el("div"); c.append(out);
+  const run=()=>{ out.textContent=""; pbBonus={book:bk.value, amt:val(amt), legs:lg.querySelector("select").value}; store.set("pbBonus",pbBonus);
+    const a=num(pbBonus.amt), n=Number(pbBonus.legs)||1; if(!legs.length){ out.append(el("p","mu","Loading prices…")); return; }
+    const b={book:bk.value, kind:n===1?"single":"parlay", nmin:n, nmax:n, bets:"both", boost:0};
+    const best=pbCombos(pbLegsFor(b,legs,now).filter(x=>x.dec<=12),n,n,ls=>{ const pf=ls.reduce((t,x)=>t*x.fair,1), pd=ls.reduce((t,x)=>t*x.dec,1); return {score:pf*(pd-1), pf, pd}; });
+    if(!best){ out.append(el("p","mu","Nothing at "+bk.value+" to price right now (only games and props Pinnacle prices, starting in 10+ minutes).")); return; }
+    const l=el("div"); best.legs.forEach(x=>l.append(el("div",null,(n>1?"• ":"")+pbLegText(x)+(x.prop?"":" ("+x.matchup+")")))); out.append(l);
+    out.append(el("div","ok",(n>1?"Parlay "+amer(decToAmer(best.pd))+" · ":"")+"worth about "+Math.round(best.score*100)+"% of the bonus"+(a>0?" ("+m2(a*best.score)+" on "+m2(a)+")":"")+" in cash value."));
+    out.append(el("p","mu","A typical bonus bet keeps 60-70% of its face value at the best prices. Prices over +1100 are left out."));
+    if(a>0){ const r=el("div","row"), go=el("button","btn","Log this bonus bet"), msg=el("div"); go.type="button";
+      go.onclick=async()=>{ if(busy) return; busy=true; msg.textContent="Saving…";
+        try{ const res=await pbSaveBet({book:bk.value, boost:0}, best.legs, decToAmer(best.pd), a, a); busy=false; pbMsg=res.queued?"Bonus bet saved on this phone; it goes to Wagers when you're back online.":"Logged the "+m2(a)+" bonus bet at "+bk.value+"."; renderPB(); load(); }
+        catch(e){ busy=false; msg.textContent=errText(e); } };
+      r.append(go); out.append(r,msg); } };
+  [bk,amt.querySelector("input"),lg.querySelector("select")].forEach(x=>{ x.addEventListener("change",run); x.addEventListener("input",run); }); run();
+  return c;
 }
 function boostSearch(){
   const res=$("#b-res"), ch=$("#b-chosen"); if(!res) return; res.textContent=""; ch.textContent="";
@@ -2542,7 +2816,7 @@ function boostCalc(){
     else if(stake<r.fullStake-0.01&&r.ev>0) lines.push("You could stake up to $"+fs.toFixed(2)+" and still get the whole boost."); }
   lines.forEach(t=>out.append(el("p","sub",t)));
 }
-$("#t-boost").addEventListener("click",()=>{ renderBoost(); boostLoadPin(); });
+$("#t-boost").addEventListener("click",()=>{ renderBoost(); boostLoadPin(); pbLoad(); renderPB(); });
 // ---- Stats: edge timing map (Sharp_Scan + Edge_Life, loaded when the Stats tab opens, at most every 15 min) ----
 let tmPicks=null, tmLife=null, tmAt=0, tmBusy=false, tmErr="", tmSel=null, tmMetric=store.get("tmMetric","n"), tmRule=store.get("tmRule","all"), tmSince=store.get("tmSince","all");
 const TM_METRICS={
@@ -2634,6 +2908,28 @@ function renderTiming(){
   const cols=[["Time","label"],["Picks","n"],["Avg CLV","clv",1],["Next scan","next"],["Gone by","gone"]];
   const d1=el("details"); d1.append(el("summary",null,"By time of day")); d1.append(tableOf(rowsOf(t.rows,TM_BLOCKS),cols)); box.append(d1);
   const d2=el("details"); d2.append(el("summary",null,"By day of the week")); d2.append(tableOf(rowsOf(t.days,TM_DAYS),[["Day","label"]].concat(cols.slice(1)))); box.append(d2);
+  missedCard(box);
+}
+// ---- picks you bet vs picks you missed (Dec 24 2026): alert picks that have a closing line, by book and by time of day ----
+function missedStats(ps){
+  const g=xs=>{ const c=xs.filter(p=>p.clv!=null), avg=a=>a.length?a.reduce((t,p)=>t+p.clv,0)/a.length:null, pl=c.filter(p=>p.placed||p.placed2), ms=c.filter(p=>!(p.placed||p.placed2));
+    return {n:c.length, placed:c.length?pl.length/c.length*100:null, clvBet:avg(pl), clvMissed:avg(ms), nBet:pl.length, nMissed:ms.length}; };
+  const by={}, blk={}; ps.forEach(p=>{ (by[p.book]=by[p.book]||[]).push(p); const h=Number(azText(p.loggedMs).replace(/:.*/,""))%12+(/PM/.test(azText(p.loggedMs))?12:0);
+    const b=h<6?"Before 6 AM":h<9?"6-9 AM":h<12?"9 AM-noon":h<15?"Noon-3 PM":h<19?"3-7 PM":"7 PM-midnight"; (blk[b]=blk[b]||[]).push(p); });
+  return {all:g(ps), books:Object.keys(by).map(k=>Object.assign({label:k},g(by[k]))).filter(x=>x.n).sort((a,b)=>b.n-a.n),
+    blocks:["Before 6 AM","6-9 AM","9 AM-noon","Noon-3 PM","3-7 PM","7 PM-midnight"].filter(k=>blk[k]).map(k=>Object.assign({label:k},g(blk[k])))};
+}
+function missedCard(box){
+  if(!tmPicks) return;
+  const ps=tmPicks.filter(p=>p.loggedMs&&!pickHidden(p)&&RULES.tg.test(p)), m=missedStats(ps);
+  if(!m.all.n) return;
+  const f=v=>v==null?"–":(v>0?"+":"")+v.toFixed(2)+"%", pct=v=>v==null?"–":Math.round(v)+"%";
+  box.append(el("h2",null,"Picks you bet vs missed"));
+  box.append(el("p","sub","Alert picks that have a closing line ("+m.all.n+"): you bet "+pct(m.all.placed)+" of them. Avg CLV of the ones you bet "+f(m.all.clvBet)+", the ones you missed "+f(m.all.clvMissed)+". Today's alert rules are applied to every pick, old ones too."));
+  const rows=list=>list.map(x=>({label:x.label, n:String(x.n), placed:pct(x.placed), bet:f(x.clvBet), missed:f(x.clvMissed)}));
+  const cols=[["Book","label"],["Picks","n"],["You bet","placed"],["CLV bet","bet",1],["CLV missed","missed",1]];
+  box.append(tableOf(rows(m.books),cols));
+  const d=el("details"); d.append(el("summary",null,"By time of day")); d.append(tableOf(rows(m.blocks),[["Time","label"]].concat(cols.slice(1)))); box.append(d);
 }
 function renderNextScan(){
   const b=$("#nextscan"); if(!sched||!sched.slots.length){ b.classList.add("hidden"); return; }
@@ -2757,6 +3053,18 @@ function tickScans(){
   const s=$("#sc-next-s"); if(s&&next) s.textContent=(azDayStart(next.ms).ms!==azDayStart(Date.now()).ms?DAY_NAMES[next.d]+", ":"")+untilText(next.ms-Date.now());
   const n=document.querySelector("#scansview .scl .nx > small"); if(n&&next) n.textContent=untilText(next.ms-Date.now());
 }
+// ---- app errors go to the sheet's App_Errors tab (Dec 24 2026), at most 5 a session and one per message, so a break shows up ----
+const APP_VER="2026-12-24", errSent={}; let errCount=0;
+function logAppError(where, message){
+  try{ const m=String(message||"").slice(0,300); if(!m||errSent[m]||errCount>=5||!mcp) return; errSent[m]=1; errCount++;
+    const dev=/Android/i.test(navigator.userAgent)?(/Mobile/i.test(navigator.userAgent)?"Android phone":"Android tablet"):/iPhone|iPad/i.test(navigator.userAgent)?"iOS":"Computer";
+    const app=window.claude&&window.claude.edgehound?"EdgeHound":(location.hostname.endsWith("github.io")?"EdgeHound":"Claude app");
+    const row=[new Date().toLocaleString("en-US",{timeZone:"America/Phoenix"}), dev+" · "+app, APP_VER, String(where||"").slice(0,120), m, 1];
+    runTx({append:{range:"App_Errors!A1:A1000",first:1,max:1000,full:"App_Errors is full."},writes:[{range:"App_Errors!A{r}:F{r}",values:[row]}]}).catch(()=>{});
+  }catch(x){}
+}
+window.addEventListener("error",e=>{ if(e&&e.message) logAppError((e.filename||"").split("/").pop()+":"+(e.lineno||""), e.message); });
+window.addEventListener("unhandledrejection",e=>{ const r=e&&e.reason; logAppError("promise", r&&(r.message||r.stack)||String(r)); });
 function renderAll(){ renderStats(); renderRules(); renderPicks(); renderOpen(); renderHistory(); renderAdd(); renderStatsView(); renderNextScan(); renderScans(); renderMoney(); }
 const tabs={picks:"#v-picks",open:"#v-open",add:"#v-add",boost:"#v-boost",hist:"#v-hist",stats:"#v-stats",scans:"#v-scans",money:"#v-money"};
 function showView(k){ Object.keys(tabs).forEach(j=>{ $(tabs[j]).classList.toggle("hidden",j!==k); const t=$("#t-"+j); if(t) t.setAttribute("aria-selected",String(j===k)); }); location.hash=k==="picks"?"":k; }

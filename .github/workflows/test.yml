@@ -1,0 +1,17 @@
+name: Smoke test
+# Loads the app on a fake sheet (tests/fixture.json, no real data) after each push and fails if anything errors.
+# build.py runs the same test before a push; this run is the second check. Added Dec 24 2026.
+on:
+  push:
+  pull_request:
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install --no-save jsdom@24
+      - run: node tests/smoke.js src/app.html

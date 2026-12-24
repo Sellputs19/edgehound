@@ -98,3 +98,15 @@ The script needs its own GitHub token, kept in Script Properties. The token neve
 5. **Deploy > Manage deployments > pencil (Edit) > Version: New version > Deploy**. The URL and key stay the same.
 
 The card only shows in EdgeHound; the Claude version of the page can't start a GitHub run.
+
+## One copy of the app code (Dec 24 2026)
+
+`src/app.html` here is the one source of the app. The Claude app (claude.ai artifact "EdgeHound") is published as an exact copy of it:
+change `src/app.html`, run `python3 build.py` (it builds `index.html` and runs the smoke test), push, then publish the same
+`src/app.html` to the Claude app. Never edit the Claude app on its own; if it ever differs, this file wins.
+
+## Smoke test
+
+`node tests/smoke.js src/app.html` (needs `npm install jsdom`) loads the app on a fake sheet and checks picks, alert edge bars, the
+still-live tag, book limits, boosts, the bonus bet helper and the error log. `build.py` runs it and stops if it fails; GitHub runs it
+after every push (Actions tab, "Smoke test").
