@@ -2597,7 +2597,7 @@ function renderBoost(){
 // Parlay EV = chance every leg wins (Pinnacle no-vig, legs from different games) x (1 + (parlay decimal - 1) x (1 + boost)) - 1.
 const PB_TAB="Parlay_Boosts", PB_LINE_BOOKS=["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet","Hard Rock Bet"];
 const PB_PROP_BOOKS=["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet"];
-let pbRows=null, pbErr="", pbBusy=false, pbForm=false, pbMsg="", pbProps=null, pbAt=0, pbLog=null, pbBonus=store.get("pbBonus",{book:"",amt:"",legs:"1"});
+let pbFBook=store.get("pbBook","all"), pbRows=null, pbErr="", pbBusy=false, pbForm=false, pbMsg="", pbProps=null, pbAt=0, pbLog=null, pbBonus=store.get("pbBonus",{book:"",amt:"",legs:"1"});
 function pbTime(s){ const m=String(s||"").trim().match(/^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d?):(\d\d))?/); if(m) return Date.UTC(+m[1],m[2]-1,+m[3],m[4]!=null?+m[4]:23,m[5]!=null?+m[5]:59)-AZ_OFFSET_H*3600e3;
   const u=String(s||"").trim().match(/^(\d\d?)\/(\d\d?)\/(\d{2,4})(?:\s+(\d\d?):(\d\d)(?::\d\d)?\s*([AP]M)?)?/i); if(!u) return null; let h=u[4]!=null?+u[4]:23; const mi=u[5]!=null?+u[5]:59;
   if(u[6]){ h=h%12+(/p/i.test(u[6])?12:0); } const y=+u[3]<100?2000+ +u[3]:+u[3]; return Date.UTC(y,u[1]-1,+u[2],h,mi)-AZ_OFFSET_H*3600e3; }
@@ -2650,7 +2650,17 @@ function renderPB(){
   if(!pbRows){ box.append(el("p","empty",pbErr||"Loading your boosts…")); if(!pbErr) pbLoad(); return; }
   const now=Date.now(), open=pbRows.filter(b=>pbIsOpen(b,now)), legs=pbAllLegs();
   box.append(el("p","sub",open.length?"Each scan looks for the best bet for every boost here and sends a phone alert when one is worth "+BARS.parlayMin+"%+ in expected value. Same game parlays aren't priced (legs from one game move together).":"Add the boosts your books give you. Each scan then looks for a bet that makes each one worth taking and sends you a phone alert."));
-  open.forEach(b=>box.append(pbCard(b,legs,now)));
+  // Your boosts list (Dec 24 2026, Kyle: "filter boosts by sportsbook" and "the ones expiring soonest displayed at the top"):
+  // a Sportsbook picker (All plus each book with an open boost, kept on this phone), then soonest expiry first, boosts with no expiry last
+  const pbBooks=[...new Map(open.map(b=>[bookKey(b.book),b.book])).entries()].sort((x,y)=>x[1].localeCompare(y[1]));
+  if(pbFBook!=="all"&&!pbBooks.some(x=>x[0]===pbFBook)) pbFBook="all";
+  if(pbBooks.length>1){ const fl=el("div","filters"), l=el("label",null,"Sportsbook"), s=el("select"); s.id="pb-f-book";
+    [["all","All books"]].concat(pbBooks).forEach(([v,t])=>{ const o=el("option",null,t); o.value=v; s.append(o); }); s.value=pbFBook;
+    s.onchange=()=>{ pbFBook=s.value; store.set("pbBook",pbFBook); pbLog=null; renderPB(); const n=$("#pb-f-book"); if(n) n.focus(); };
+    l.append(s); fl.append(l); box.append(fl); }
+  const shown=open.filter(b=>pbFBook==="all"||bookKey(b.book)===pbFBook).sort((x,y)=>(x.expMs||Infinity)-(y.expMs||Infinity)||x.row-y.row);
+  if(open.length&&!shown.length) box.append(el("p","empty","No open boosts at that book."));
+  shown.forEach(b=>box.append(pbCard(b,legs,now)));
   if(pbMsg) box.append(el("p","ok",pbMsg));
   if(!pbForm){ const r=el("div","row"), a=el("button","btn alt","Add a boost"); a.type="button"; a.onclick=()=>{ pbForm=true; pbMsg=""; renderPB(); }; r.append(a);
     const rf=el("button","btn alt","Refresh prices"); rf.type="button"; rf.onclick=()=>pbLoad(true); r.append(rf); box.append(r); }
