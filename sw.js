@@ -3,8 +3,8 @@
 // it opens the saved copy instead. Your sheet data (script.google.com) is never saved here; the app keeps
 // its own last snapshot on the phone.
 // It also shows the scan's phone alerts (Web Push from scan.py push_alerts) and opens EdgeHound on the pick when you tap one.
-const CACHE = "edgehound-v6";
-const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png"];
+const CACHE = "edgehound-v7";
+const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/hound-192.png"];
 self.addEventListener("install", e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}));

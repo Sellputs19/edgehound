@@ -24,7 +24,6 @@ HEAD = """<meta name="theme-color" content="#00a86b">
 <meta name="apple-mobile-web-app-title" content="EdgeHound">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="48x48" href="icons/favicon-48.png">
-<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script src="eh.js"></script>"""
 
