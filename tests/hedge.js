@@ -28,7 +28,12 @@ const pin=[P("Total","Over 213.5",-115,0.5186,"spk","over",213.5,[-112,-110,-115
   P("Spread","San Antonio Spurs -5.5",-101,0.4867,"spk","away",5.5,[-110,-108,-110,null,-110,-105,-110,-110,-120])];
 const sheet=Object.assign({},fx,{"Wagers!A2:AF5000":base.concat(wag),"Parlay_Legs!A2:R2000":legs,"Pinnacle_Lines!A2:X1500":pin,"Sharp_Scan!A2:X250":[],"Sharp_Scan!A2:X3000":[]});
 const errs=[];
-const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values") return {payload:{values:sheet[inp.range]||[]}}; return {payload:{}}; }};
+const writes=[];
+const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range];
+    if(v===undefined&&inp.range==="Wagers!A1:A5000") v=[["Date"]].concat(sheet["Wagers!A2:AF5000"].map(r=>[r[0]]));
+    if(v===undefined&&/^Wagers!E\d+:F\d+$/.test(inp.range)){ const x=writes.filter(y=>/^Wagers!A\d+:L\d+$/.test(y.range)).pop(); v=x?[[x.values[0][4],x.values[0][5]]]:[]; }
+    return {payload:{values:v||[]}}; }
+  writes.push({tool,range:inp.range,values:inp.values||inp.formulas}); return {payload:{}}; }};
 const dom=new JSDOM(html,{runScripts:"dangerously",pretendToBeVisual:true,url:"https://x.test/",beforeParse(w){ w.claude={use:async()=>mcp}; w.scrollTo=()=>{};
   w.addEventListener("error",e=>errs.push(String(e.error&&e.error.stack||e.message))); w.console.error=(...x)=>errs.push(x.join(" ")); }});
 const w=dom.window, d=w.document, $=s=>d.querySelector(s), sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -50,6 +55,15 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   t=$("#open").textContent; console.log("214.5:",t.slice(t.indexOf("Bet $"),t.indexOf("Bet $")+600));
   a.ok(/Bet \$66\.00 on Over 214\.5 -110 \(DraftKings\) to lock in \$40\.00 either way/.test(t),"lock line"); a.ok(!/Middle|Gap/.test(t));
   a.ok(/Letting it ride is worth about \$\d/.test(t),"ride verdict");
+  // Placed it: logs Over 214.5 -110 $66.00 at DraftKings as a Total single with the game start
+  a.strictEqual($("#h-stake-"+R0).value,"66.00","stake follows the calculator");
+  click($("#h-place-"+R0)); await sleep(600);
+  const wr=writes.find(x=>/^Wagers!A\d+:L\d+$/.test(x.range)); console.log("WRITES:",JSON.stringify(writes.map(x=>[x.range,x.values])));
+  a.ok(wr,"Wagers row written"); const v=wr.values[0];
+  a.deepStrictEqual([v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11]],["DraftKings","NBA","San Antonio Spurs @ New York Knicks","Over","Total",214.5,-110,66,"Cash","Pending"]);
+  a.ok(writes.some(x=>/^Wagers!Y\d+$/.test(x.range)),"game start written"); a.ok(!$("#h-place-"+R0),"form closed after saving");
+  a.ok(/Logged your hedge: Over 214\.5 -110 at DraftKings, \$66/.test($("#status").textContent),"status: "+$("#status").textContent);
+  click($("#hedge-"+R0)); await sleep(300); type($("#h-line-"+R0),"214.5"); type($("#h-odds-"+R0),"-110"); await sleep(50);
   // a gap: Over 215.5
   type($("#h-line-"+R0),"215.5"); await sleep(50); t=$("#open").textContent; a.ok(/Gap: if the total lands on 215, both bets lose \(-\$\d/.test(t),"gap at 215");
   // partial hedge 50%

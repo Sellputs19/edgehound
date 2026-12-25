@@ -1829,6 +1829,18 @@ function hedgeFair(leg, side, hl, rows, model){
     const up=1-nCdf(z); return side==="over"||side==="home"?up:1-up; }
   const r=hedgePinRows(leg,rows).find(x=>x.side===side&&(leg.market==="Moneyline"||sameLine(num(x.line),hl))); return r?r.fair:null;
 }
+// the hedge as a Wagers single: {book, sport, matchup, sel, market, line, odds, stake, bonus, startSerial, dateSerial} or {err}
+function hedgeBetRow(leg, opp, oddsTxt, lineTxt, stakeTxt, book){
+  const odds=num(oddsTxt), stake=num(stakeTxt); if(odds==null||Math.abs(odds)<100) return {err:"Enter the odds you got, like -110 or +105."};
+  if(!(stake>0)) return {err:"Enter the stake you bet."};
+  let sel, line=0, market=leg.market;
+  if(market==="Total"||market==="Spread"){ line=num(lineTxt); if(line==null) return {err:"Enter the line you bet."}; sel=market==="Total"?(opp==="over"?"Over":"Under"):hedgeTeams(leg)[opp]; }
+  else if(market==="Moneyline") sel=hedgeTeams(leg)[opp]||"";
+  else { market="Prop"; sel=hedgeLabel(leg,opp,num(lineTxt)); }
+  if(!sel) return {err:"This leg's teams couldn't be read, so log the hedge on Other bet."};
+  return {dateSerial:betDateSerial(Date.now()), book:wagerBook(book), sport:wagerSport(leg.sport), matchup:leg.matchup, sel, market, line, odds, stake:Math.round(stake*100)/100, bonus:0,
+    startSerial:leg.startMs?azSerial(leg.startMs):""};
+}
 function hedgeCard(w, st){
   const leg=st.leg, P=hedgeParlay(w,st), f=el("form","log hedge"), key=w.row, opp=H_OPP[leg.side]||(leg.side==="home"?"away":"home");
   const legOwn=leg.market==="Prop"?leg.line:hOwn(leg.market,leg.side,leg.line), legTxt=leg.market==="Prop"?leg.sel:hedgeLabel(leg,leg.side,legOwn);
@@ -1858,8 +1870,27 @@ function hedgeCard(w, st){
   const out=el("div","full hres"); f.append(out);
   if(began) f.append(el("p","mu full","This game has started, so use the book's live price."));
   if(st.voided.length) f.append(el("p","mu full",st.voided.length+(st.voided.length===1?" leg":" legs")+" pushed or voided, so the payout here takes "+(st.voided.length===1?"its":"their")+" price out. Books re-price boosted parlays their own way, so check the book's payout."));
+  // Placed it (Dec 25 2026, Kyle: "add a placed it button on the hedge so I dont have to go and add a new bet in the other bets tab"):
+  // logs the hedge as its own single on Wagers, written the way a game-line single is (plain selection + own line) so the scan grades it and takes its CLV
+  const books=BOOKS.filter(b=>bookKey(b)!=="hardrock"), bkL=el("label",null,"Book you bet it at"), bk=el("select"); bk.id="h-book-"+key;
+  books.forEach(x=>{ const o=el("option",null,x); o.value=x; bk.append(o); }); if(S.book&&books.some(b=>bookKey(b)===bookKey(S.book))) bk.value=books.find(b=>bookKey(b)===bookKey(S.book)); bkL.append(bk);
+  bk.onchange=()=>{ S.book=bk.value; calc(); };
+  const stL=inp("Stake you bet ($)",S.stake||"","decimal"); stL.querySelector("input").id="h-stake-"+key;
+  const stI=stL.querySelector("input"); stI.addEventListener("input",()=>{ S.stakeTyped=stI.value.trim()!==""; S.stake=stI.value.trim(); });
+  const placeMsg=el("div","full"), place=el("button","btn","Placed it"); place.type="button"; place.id="h-place-"+key;
+  f.append(el("p","mu full","Bet the hedge? Check the odds, line and stake match your slip, then tap Placed it to log it on Wagers."), bkL, stL);
+  let dupOk=false;
+  place.onclick=async()=>{ if(busy) return; placeMsg.textContent="";
+    const o=hedgeBetRow(leg,opp,f.querySelector("#h-odds-"+key).value,lineL?f.querySelector("#h-line-"+key).value:"",stI.value,bk.value);
+    if(o.err){ placeMsg.textContent=o.err; return; }
+    if(!dupOk&&isDup(wagers,o)){ dupOk=true; placeMsg.textContent="This bet is already on Wagers as Pending. Tap Placed it again to add it a second time."; return; }
+    busy=true; place.disabled=true; placeMsg.textContent="Saving…";
+    try{ const res=await logBet(o,null,false); busy=false; hedgeForm=null; delete hedgeIn[key];
+      status(savedText(res,"Logged your hedge: "+o.sel+(o.market!=="Moneyline"&&o.market!=="Prop"?" "+(o.market==="Spread"?hSigned(o.line):o.line):"")+" "+amer(o.odds)+" at "+o.book+", "+m2(o.stake)+"."),true);
+      if(res.queued) renderAll(); else await load(); }
+    catch(e){ busy=false; place.disabled=false; placeMsg.textContent=errText(e)+partNote(); } };
   const close=el("button","btn alt","Close"); close.type="button"; close.onclick=()=>{ hedgeForm=null; renderOpen(); };
-  const row=el("div","full row"); row.append(close); f.append(row);
+  const row=el("div","full row"); row.append(place, close); f.append(row, placeMsg);
   f.onsubmit=ev=>ev.preventDefault();
   function calc(){
     S.odds=f.querySelector("#h-odds-"+key).value.trim(); if(lineL) S.line=f.querySelector("#h-line-"+key).value.trim(); S.pct=Number(pct.value);
@@ -1890,6 +1921,7 @@ function hedgeCard(w, st){
       o.leg={...leg, market:"Moneyline"}; o.fair=p; o.fairH=p!=null?1-p:null; }
     const r=hedgeCalc(o), oppTxt=hedgeLabel(leg,opp,t)+" "+amer(a)+(S.book?" ("+S.book+")":"");
     pctT.textContent="Hedge "+S.pct+"% of the full amount: "+usd(H);
+    if(!S.stakeTyped){ const si=f.querySelector("#h-stake-"+key); if(si){ si.value=H>0?H.toFixed(2):""; S.stake=si.value; } }
     const legWins=legTxt+" wins", hWins=hedgeLabel(leg,opp,null).trim()+" wins";
     const lead=el("p",null); lead.style.margin="0 0 8px";
     if(S.pct===100){ lead.append("Bet ",el("b",null,usd(r.Hfull))," on "+oppTxt+" to "+(r.extra.length?"make ":"lock in "),el("b",r.lock>=0?"pos":"neg",usd(r.lock))," "+(r.extra.length?"if either side wins.":"either way.")); }
