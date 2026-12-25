@@ -404,7 +404,7 @@ function ccKey(ev, market, line, side){ return [String(ev||"").trim(), String(ma
 const W_KEEP=150, W_FULL_MS=6*3600e3;
 function wagersPlan(prev, nowMs, force){
   const rows=prev&&Array.isArray(prev.wagers)?prev.wagers:null;
-  if(force||!rows||rows.length<W_KEEP+10||!prev.fullAt||nowMs-prev.fullAt>W_FULL_MS) return {start:2, full:true};
+  if(force||!rows||rows.length<W_KEEP+10||!prev.fullAt||prev.wTo!=="AF"||nowMs-prev.fullAt>W_FULL_MS) return {start:2, full:true};
   return {start:Math.max(2,rows.length+2-W_KEEP), full:false};
 }
 function wagersMerge(prev, plan, part){
@@ -483,12 +483,12 @@ function cashStake(w){ return String(w.stakeType||"").trim()==="Bonus"?0:cashPar
 function cashOutProfit(w, paid){ return Math.round((Number(paid)-cashStake(w))*100)/100; }
 // "" is not an amount; returns a number from 0 up, to the cent, or null
 function readPaid(v){ const t=String(v==null?"":v).trim(); if(t==="") return null; const n=Number(t.replace(/[$,\s]/g,"")); return isFinite(n)&&n>=0?Math.round(n*100)/100:null; }
-function parseWagers(values, firstRow){ // rows of A:AC starting at firstRow (AC = CLV %, filled by the scan)
+function parseWagers(values, firstRow){ // rows of A:AF starting at firstRow (AC = CLV %, filled by the scan; AE = EV when you bet (%), AF = boost (%), both saved by the app)
   const out=[];
   (values||[]).forEach((r,i)=>{ if(!r||!String(r[0]||"").trim()) return;
     const y=r[24];
     out.push({row:firstRow+i, date:r[0], model:r[1], book:r[2], sport:r[3], matchup:r[4], sel:r[5], market:r[6], line:r[7], odds:num(r[8]), stake:num(r[9]),
-      stakeType:r[10]||"", bonus:bonusOf(num(r[9]),r[10],r[25]), result:r[11]||"", profit:num(r[12]), settled:String(r[15]).toUpperCase()==="TRUE", cashOut:num(r[26]), clv:num(r[28]), scanBook:r[20]||"", scanLine:r[21]==null?"":r[21], start:startSerial(y,r[0]), day:dateSerial(r[0])}); });
+      stakeType:r[10]||"", bonus:bonusOf(num(r[9]),r[10],r[25]), result:r[11]||"", profit:num(r[12]), settled:String(r[15]).toUpperCase()==="TRUE", cashOut:num(r[26]), clv:num(r[28]), evBet:num(r[30]), boost:num(r[31]), scanBook:r[20]||"", scanLine:r[21]==null?"":r[21], start:startSerial(y,r[0]), day:dateSerial(r[0])}); });
   return out;
 }
 
@@ -1111,7 +1111,39 @@ function plCheck(legs, sgp, game){
   return "";
 }
 function serialText(s){ const d=new Date((s-25569)*86400e3); return (d.getUTCMonth()+1)+"/"+d.getUTCDate(); }
-if(typeof module!=="undefined") module.exports={plLegText,plLegKey,plSel,plMatchup,plSport,plStart,plOdds,plFair,plEdge,plCheck,hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,lineAt,sameLine,fairAtLine,pinLineNow,liveCheck,lineEst,estAtLine,estLimit,nCdf,nInv,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,edgeTxt,edgeVerdict,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
+// ---- Boosts and parlays (Stats > Boosts; Dec 25 2026, Kyle: "Add that section") ----
+// Parlays, props and bets logged from a boost, kept apart from scan picks. Profit swings hard on these, so the section leans on
+// EV when you bet (Wagers AE), CLV (AC) and expected profit next to actual profit, with the normal swing around it.
+const BP_GROUPS=[["bsing","Boosted singles"],["bpar","Boosted parlays"],["par","Other parlays"],["prop","Props"]];
+function bpGroup(w){ const mk=String(w&&w.market||"").trim().toLowerCase(), bo=num(w&&w.boost)>0;
+  if(mk==="parlay") return bo?"bpar":"par";
+  if(bo) return "bsing";
+  return mk==="prop"?"prop":null; }
+const BP_DONE=/^(win|loss|push|cash out)$/i;
+// expected profit of one bet from its EV when you bet, and the variance of its result (win or lose; a bonus part isn't lost)
+function bpExp(w){
+  const ev=num(w.evBet), o=num(w.odds), S=num(w.stake); if(ev==null||!(o&&Math.abs(o)>=100)||!(S>0)) return null;
+  const d=toDec(o), p=(1+ev/100)/d; if(!(p>0&&p<1)) return null;
+  const B=Math.min(S,Math.max(0,num(w.bonus)||0)), win=(d-1)*S, lose=S-B;
+  return {exp:p*win-(1-p)*lose, v:p*(1-p)*Math.pow(win+lose,2)}; }
+function bpAvg(xs){ if(!xs.length) return null; const m=xs.reduce((t,x)=>t+x,0)/xs.length;
+  if(xs.length<2) return {avg:m, n:xs.length, pm:null};
+  const sd=Math.sqrt(xs.reduce((t,x)=>t+(x-m)*(x-m),0)/(xs.length-1)); return {avg:m, n:xs.length, pm:1.96*sd/Math.sqrt(xs.length)}; }
+function bpStats(ws){
+  const blank=()=>({n:0, open:0, done:0, cash:0, profit:0, evs:[], clvs:[], expN:0, exp:0, act:0, v:0, noEv:0, noClv:0});
+  const g={all:blank()}; BP_GROUPS.forEach(([k])=>g[k]=blank());
+  (ws||[]).forEach(w=>{ const k=bpGroup(w); if(!k) return; const res=String(w.result||"").trim();
+    if(/^(void|cancel)/i.test(res)) return;
+    [g[k],g.all].forEach(s=>{ s.n++;
+      const bon=num(w.bonus)>0, ev=num(w.evBet), clv=num(w.clv);
+      if(ev!=null&&!bon) s.evs.push(ev); else if(ev==null) s.noEv++;
+      if(clv!=null&&!bon) s.clvs.push(clv); else if(clv==null) s.noClv++;
+      if(BP_DONE.test(res)&&w.profit!=null){ s.done++; s.cash+=Math.max(0,(num(w.stake)||0)-(num(w.bonus)||0)); s.profit+=w.profit;
+        const e=bpExp(w); if(e){ s.expN++; s.exp+=e.exp; s.act+=w.profit; s.v+=e.v; } }
+      else if(!BP_DONE.test(res)) s.open++; }); });
+  Object.values(g).forEach(s=>{ s.roi=s.cash>0?s.profit/s.cash*100:null; s.ev=bpAvg(s.evs); s.clv=bpAvg(s.clvs); s.swing=s.expN?1.96*Math.sqrt(s.v):null; });
+  return g; }
+if(typeof module!=="undefined") module.exports={bpGroup,bpExp,bpAvg,bpStats,BP_GROUPS,plLegText,plLegKey,plSel,plMatchup,plSport,plStart,plOdds,plFair,plEdge,plCheck,hashStr,txFill,txNeeds,txLast,txFind,txCheck,txId,qFor,m2,agoText,stakeWhy,parseBonusCredits,bonusUsed,bonusBalances,serialText,BONUS_HEAD,parseCashflow,cfBatchRows,cfAlreadyIn,cfFromPlan,cfTotals,cfBook,cfType,cfDaySerial,cfAmt,suggestedStake,priceRecheck,lineAt,sameLine,fairAtLine,pinLineNow,liveCheck,lineEst,estAtLine,estLimit,nCdf,nInv,centsOf,sideOff,sportName,sportList,bookKey,bookGroups,filterBets,RESULTS,cashStake,cashOutProfit,readPaid,bonusOf,cashPart,readBonus,oddsFromPayout, FRAMES, frameRange, betsIn, skipKey, skipRow, parseSkips, scanFor, betClv, startSerial,dateSerial,parseDashboard,parseEdge,metric,RULES,parsePicks,upcoming,findRow,lastFilledRow,wagerRow,fillFormula,fromPick,parseWagers,isDup,walkAway,edgeTxt,edgeVerdict,cleanSel,ownLine,wagerBook,wagerSport,azSerial,betDateSerial,serialToMs,azText,payout,amer};
 
 </script>
 <script>
@@ -1252,12 +1284,12 @@ async function load(force){
     const opt=r=>get(r).then(v=>({v}),e=>({e}));
     // asked for together, so EdgeHound sends them to your script as one request
     const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Calc!F2:O401"), stP=opt("Settings!A3:N40"), elP=opt("Edge_Life!A2:J3000"), blP=opt("Book_Limits!A2:I1000");
-    const [scan,wPart]=await Promise.all([get("Sharp_Scan!A2:X250"),get(`Wagers!A${plan.start}:AC5000`)]);
+    const [scan,wPart]=await Promise.all([get("Sharp_Scan!A2:X250"),get(`Wagers!A${plan.start}:AF5000`)]);
     let wv=wagersMerge(lastSnap,plan,wPart), full=plan.full;
-    if(wv==null){ wv=await get("Wagers!A2:AC5000"); full=true; }   // rows moved higher up: read it all
+    if(wv==null){ wv=await get("Wagers!A2:AF5000"); full=true; }   // rows moved higher up: read it all
     const lr=lastWagerRow(wv);
     const [d,e,sk,sch,c,bn,cc,stg,lf,bl]=await Promise.all([dP,eP,skP,schP,cfP,bnP,ccP,stP,elP,blP]);
-    const data={at:Date.now(), fullAt:full?Date.now():lastSnap.fullAt, scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null, circa:cc.v||null, settings:stg.v||null, life:lf.v||null, limits:bl.v||null,
+    const data={at:Date.now(), fullAt:full?Date.now():lastSnap.fullAt, wTo:"AF", scan, lastRow:lr, wagers:wv, dash:d.v||null, edge:e.v||null, skips:sk.v||null, sched:sch.v||null, cf:c.v||null, bonus:bn.v||null, circa:cc.v||null, settings:stg.v||null, life:lf.v||null, limits:bl.v||null,
       errs:{stats:d.e||e.e?errText(d.e||e.e):"", sched:sch.e?errText(sch.e):"", cf:c.e?errText(c.e):"", bonus:bn.e?errText(bn.e):""}};
     applyData(data,false); loadErr=""; loading=false;
     { const ms=Date.now()-t0, past=store.get("loadTimes",[]).concat([{at:Date.now(),ms,full}]).slice(-20); store.set("loadTimes",past);
@@ -1615,6 +1647,7 @@ const val=l=>l.querySelector("input").value.trim();
 function betTx(o,p,second){
   const writes=[{range:"Wagers!A{r}:L{r}",values:[wagerRow(o)]}];
   if(o.bonus>0) writes.push({range:"Wagers!Z{r}",values:[[o.bonus]]});
+  if(o.evBet!=null&&isFinite(o.evBet)) writes.push({range:"Wagers!AE{r}",values:[[o.evBet]]});   // a parlay from Other bet with every leg from Pinnacle
   if(p) writes.push({range:"Wagers!U{r}:W{r}",values:[[o.scanBook,o.scanLine,o.scanPrice]]});
   if(o.startSerial!==""&&o.startSerial!=null) writes.push({range:"Wagers!Y{r}",values:[[o.startSerial]]});
   if(p) writes.push({range:"Wagers!X{r}",formulas:[[fillFormula("{r}")]]});
@@ -1949,7 +1982,8 @@ $("#addform").onsubmit=async ev=>{
   const o={dateSerial:betDateSerial(Date.now()),book:E.book.value,sport:E.sport.value,matchup:E.matchup.value.trim(),sel:E.sel.value.trim(),market:E.market.value,line:Number(E.line.value)||0,odds,stake,bonus};
   const multi=addKind!=="single", sgp=addKind==="sgp";
   if(multi){ const chk=plCheck(plLegs,sgp,o.matchup); if(chk){ m.textContent=chk; return; }
-    o.market="Parlay"; o.line=0; o.sel=plSel(plLegs,sgp); o.matchup=plMatchup(plLegs,sgp,o.matchup); }
+    o.market="Parlay"; o.line=0; o.sel=plSel(plLegs,sgp); o.matchup=plMatchup(plLegs,sgp,o.matchup);
+    const fr=plFair(plLegs,sgp), e=fr.state==="ok"?plEdge(odds,fr.fair):null; if(e!=null) o.evBet=Math.round(e*100)/100; }
   busy=true; m.textContent="Saving…";
   o.startSerial=startSerial;
   try{
@@ -2245,7 +2279,7 @@ function renderCharts(){
         c.append(el("p","chverd",t)); } } }
 }
 // Stats is split into sections so each is a short scroll on a phone; a chip row picks one, kept on this phone (Kyle, Dec 23)
-const STATS_SECS=[["over","Overview"],["money","Money"],["charts","Charts"],["timing","Timing"]];
+const STATS_SECS=[["over","Overview"],["money","Money"],["boost","Boosts"],["charts","Charts"],["timing","Timing"]];
 let statsSec=store.get("statsSec","over");
 function statsSecBar(box){
   const r=el("div","chseg stseg"); r.setAttribute("aria-label","Stats section");
@@ -2265,6 +2299,7 @@ function renderStatsView(){
   const m=re=>metric(dash,re);
   if(statsSec==="over") statsOverview(box,m);
   else if(statsSec==="money") statsMoney(box,m);
+  else if(statsSec==="boost") statsBoosts(box);
   else if(statsSec==="charts"){ const cb=el("div"); cb.id="chartsview"; box.append(cb); renderCharts(); }
   else { const tb=el("div"); tb.id="timing"; box.append(tb); renderTiming(); }
 }
@@ -2289,6 +2324,39 @@ function statsOverview(box, m){
     box.append(tableOf(edge.sections["By rule"],[["Rule","label"],["Picks","graded"],["Avg CLV","clv",1],["Units","units",1],["ROI","roi",1]],r=>new RegExp("^Rule "+(rule==="tg"?"B":rule)+"\\b").test(r.label))); }
   if(edge.sections["By sport"]){ const d=el("details"); d.append(el("summary",null,"By sport")); d.append(tableOf(edge.sections["By sport"],[["Sport","label"],["Picks","graded"],["Avg CLV","clv",1],["Units","units",1],["ROI","roi",1]])); box.append(d); }
   box.append(el("p","mu stmore","Charts and the edge timing map are under Charts and Timing above."));
+}
+function bpMoney(n){ return n==null?"–":(n<0?"-$":n>0?"+$":"$")+Math.abs(n).toFixed(Math.abs(n)>=100?0:2); }
+function bpPct(n){ return n==null?"–":(n>0?"+":"")+n.toFixed(1)+"%"; }
+function statsBoosts(box){
+  const g=bpStats(wagers), A=g.all, rows=BP_GROUPS.filter(([k])=>g[k].n).map(([k,t])=>[t,g[k]]).concat(A.n?[["All",A]]:[]);
+  box.append(el("h2",null,"Boosts and parlays"));
+  box.append(el("p","sub","Parlays, props and bets you logged from a boost, kept apart from your scan picks. One parlay hit can swing profit a lot, so watch CLV and expected profit first: they show real edge within a few dozen bets."));
+  if(!A.n){ box.append(el("p","empty","No parlays, props or boosted bets on Wagers yet.")); return; }
+  const big=el("div","big"), card=(l,v,sm,cls)=>{ const d=el("div"); d.append(el("small",null,l),el("b",cls||null,v)); if(sm) d.append(el("small",null,sm)); big.append(d); };
+  card("Bets",String(A.n),A.open?A.open+" still open":"all settled");
+  card("Profit",A.done?bpMoney(A.profit):"–",A.done?A.done+" settled":"none settled yet",A.done?sign(A.profit):null);
+  card("Avg CLV",A.clv?bpPct(A.clv.avg):"–",A.clv?"on "+A.clv.n+(A.clv.n===1?" bet":" bets"):"no closing lines yet",A.clv?sign(A.clv.avg):null);
+  fitTiles(big); box.append(big);
+  box.append(el("h2",null,"Results"));
+  box.append(tableOf(rows.map(([t,s])=>({g:t, n:String(s.n), done:String(s.done), p:s.done?bpMoney(s.profit):"–", roi:s.roi==null?"–":bpPct(s.roi)})),
+    [["Group","g"],["Bets","n"],["Settled","done"],["Profit","p",1],["ROI","roi",1]],r=>r.g==="All"));
+  box.append(el("h2",null,"Edge"));
+  box.append(el("p","sub","EV when bet: your odds against Pinnacle's no-vig price when you logged it. CLV: the same against Pinnacle's closing price. Give or take is the 95% range on the CLV average; when CLV minus that is still above 0, the edge is more than luck."));
+  box.append(tableOf(rows.map(([t,s])=>({g:t, ev:s.ev?bpPct(s.ev.avg):"–", clv:s.clv?bpPct(s.clv.avg):"–", pm:s.clv&&s.clv.pm!=null?"±"+s.clv.pm.toFixed(1):"–", cn:s.clv?String(s.clv.n):"0"})),
+    [["Group","g"],["EV when bet","ev",1],["Avg CLV","clv",1],["Give or take","pm"],["With CLV","cn"]],r=>r.g==="All"));
+  if(A.clv&&A.clv.n<10) box.append(el("p","chverd","Only "+A.clv.n+(A.clv.n===1?" bet has":" bets have")+" a CLV so far, which is too few to judge. Around 30 will say much more."));
+  else if(A.clv){ const lo=A.clv.avg-(A.clv.pm||0);
+    box.append(el("p","chverd",lo>0?"Your CLV is above 0 by more than chance would explain, so these bets are beating the closing price.":A.clv.avg>0?"CLV is positive so far, but with "+A.clv.n+" bets it could still be luck. A few dozen more will tell.":"CLV is not positive so far, so these bets aren't beating the closing price yet.")); }
+  box.append(el("h2",null,"Expected vs actual"));
+  const er=rows.filter(([,s])=>s.expN);
+  if(!er.length) box.append(el("p","sub","Shows once a bet with an EV when bet settles: your expected profit from that EV next to what you actually made, with the normal swing around it."));
+  else { box.append(el("p","sub","Settled bets that have an EV when bet. Expected is what that EV would earn on average; normal swing is the 95% range around it, so actual profit anywhere inside it is just luck either way."));
+    box.append(tableOf(er.map(([t,s])=>({g:t, n:String(s.expN), e:bpMoney(s.exp), a:bpMoney(s.act), sw:"±"+bpMoney(s.swing).replace(/^[+-]/,"")})),
+      [["Group","g"],["Bets","n"],["Expected","e",1],["Actual","a",1],["Normal swing","sw"]],r=>r.g==="All"));
+    if(A.expN){ const gap=A.act-A.exp, inside=Math.abs(gap)<=A.swing;
+      box.append(el("p","chverd","You're "+bpMoney(Math.abs(gap)).replace(/^\+/,"")+(gap>=0?" ahead of":" behind")+" expected on "+A.expN+(A.expN===1?" bet":" bets")+". "+(inside?"That's inside the normal swing of ±"+bpMoney(A.swing).replace(/^[+-]/,"")+", so it says nothing about your edge yet.":gap<0?"That's past the normal swing, so check whether the EV when bet was too high (prices moved, or a leg was mispriced).":"That's past the normal swing on the good side."))); } }
+  const miss=[]; if(A.noEv) miss.push(A.noEv+" have no EV when bet"); if(A.noClv) miss.push(A.noClv+" have no CLV yet");
+  box.append(el("p","mu stmore","EV when bet is saved for bets you log from a boost (Boost tab or Picks) and for Other bet parlays with every leg from the Pinnacle search. CLV comes for those once every leg closes; open bets get it about 2 hours before their last game. "+(miss.length?"Of your "+A.n+" bets here, "+miss.join(" and ")+": older parlays and props typed by hand don't have the data. ":"")+"Bonus bets count in profit but not in the EV and CLV averages."));
 }
 function statsMoney(box, m){
   if(dash.moves.length) planView(box, m);
@@ -2826,6 +2894,10 @@ async function pbSaveBet(b, legs, odds, stake, bonus){
   const startMax=Math.max(...legs.map(x=>x.startMs||0)), writes=[{range:"Wagers!A{r}:L{r}",values:[wagerRow(o)]}];
   if(bonus>0) writes.push({range:"Wagers!Z{r}",values:[[bonus]]});
   if(startMax>0) writes.push({range:"Wagers!Y{r}",values:[[azSerial(startMax)]]});
+  // EV when you bet (Stats > Boosts): the legs' Pinnacle no-vig chances multiplied x the odds you got - 1; and the boost %
+  const pfAll=legs.length&&legs.every(x=>x.fair>0&&x.fair<1)?legs.reduce((t,x)=>t*x.fair,1):null, oN=num(odds);
+  if(pfAll&&oN&&Math.abs(oN)>=100) writes.push({range:"Wagers!AE{r}",values:[[Math.round((pfAll*toDec(oN)-1)*10000)/100]]});
+  if(Number(b.boost)>0) writes.push({range:"Wagers!AF{r}",values:[[Number(b.boost)]]});
   const res=await saveChange("bet","boost"+(b.row||"bonus"),o.sel+" "+amer(odds)+" at "+o.book+", "+m2(stake),{append:{range:"Wagers!A1:A5000",first:1,max:5000,full:"Wagers is full past row 5000."},writes,readBack:["Wagers!E{r}:F{r}"]});
   if(res.queued||!res.row) return res;
   const logged=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);

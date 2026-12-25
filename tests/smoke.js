@@ -24,7 +24,7 @@ const sheet=Object.assign({},fx,{
 });
 sheet["Sharp_Scan!A2:X3000"]=sheet["Sharp_Scan!A2:X250"].map((r,i)=>{ const x=r.slice(); x[12]=i%2?1.5:-0.5; x[19]=i===0?"TRUE":"FALSE"; return x; });
 const writes=[];
-const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range]; if(v===undefined&&/^Wagers!A1:A5000$/.test(inp.range)) v=[["Date"]].concat(fx["Wagers!A2:AC5000"].map(r=>[r[0]]));
+const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range]; if(v===undefined&&/^Wagers!A1:A5000$/.test(inp.range)) v=[["Date"]].concat(fx["Wagers!A2:AF5000"].map(r=>[r[0]]));
     if(v===undefined&&/^Wagers!E\d+:F\d+$/.test(inp.range)){ const w=writes.filter(x=>/^Wagers!A\d+:L\d+$/.test(x.range)).pop(); v=w?[[w.values[0][4],w.values[0][5]]]:[]; }
     if(v===undefined&&!/Bankroll|Circa|Settings|Bonus/.test(inp.range)) misses.add(inp.range); return {payload:{values:v||[]}}; }
   writes.push({tool,range:inp.range,values:inp.values||inp.formulas}); return {payload:{}}; }};
@@ -91,6 +91,10 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   console.log("WRITES:",JSON.stringify(writes.slice(-6)).slice(0,1500));
   a.ok(writes.some(x=>/^Parlay_Legs!A2:P3$/.test(x.range)),"legs written");
   a.ok(writes.some(x=>/^Parlay_Boosts!K2$/.test(x.range)&&x.values[0][0]==="Used"),"boost used");
+  { // EV when you bet and the boost % go on the Wagers row (Dec 25 2026, Stats > Boosts)
+    const ae=writes.filter(x=>/^Wagers!AE\d+$/.test(x.range)).pop(), af=writes.filter(x=>/^Wagers!AF\d+$/.test(x.range)).pop();
+    console.log("AE/AF:",JSON.stringify(ae),JSON.stringify(af));
+    a.ok(ae&&typeof ae.values[0][0]==="number"&&ae.values[0][0]>0,"EV when bet saved"); a.ok(af&&af.values[0][0]===30,"boost % saved"); }
   // add boost form
   click([...$("#pbview").querySelectorAll("button")].find(b=>/Add a boost/.test(b.textContent))); await sleep(50);
   const af=[...$("#pbview").querySelectorAll("form")].pop(); const ai=[...af.querySelectorAll("input")]; type(ai[0],"25"); 
