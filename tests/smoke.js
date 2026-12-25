@@ -20,6 +20,7 @@ const sheet=Object.assign({},fx,{
  "Upcoming_Games!A2:D3000":[["ncaaf",iso(now+50*3600e3),"Iowa @ Notre Dame","u1"],["nfl",iso(now+60*3600e3),"Bears @ Lions","u2"]],
  "Props_Lines!A2:Q3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
  "Pinnacle_Lines!A2:X1500":[1,2,3,4].map(i=>[lg(now-5*60e3),"nba","x","G"+i+" @ H"+i,"Moneyline","H"+i,"-110","0.51","-105","FanDuel","2.0","g"+i,"home","",iso(st+i*3600e3),-105,-110,"","","","","","",""]),
+ "SGP_Games!A2:A5000":[["old"],["e9"]], "SGP_Games!A3:F3":[["e9","A9 @ B9","","B9 Hawks","A9 Trail Blazers","{\"joe x\":\"A\"}"]],
  "Sharp_Scan!A2:X3000":null, "Calc!F2:O401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]], "Parlay_Boosts!A1:A200":[["Added"],["x"]], "Book_Limits!A1:A1000":[["Date"],["x"]]
 });
 sheet["Sharp_Scan!A2:X3000"]=sheet["Sharp_Scan!A2:X250"].map((r,i)=>{ const x=r.slice(); x[12]=i%2?1.5:-0.5; x[19]=i===0?"TRUE":"FALSE"; return x; });
@@ -74,6 +75,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   click($("#t-boost")); await sleep(1200);
   const pv=$("#pbview").textContent; console.log("PB:",pv.slice(0,600));
   a.ok(/FanDuel · 30% parlay boost/.test(pv),"boost card");
+  a.ok(/• Joe X \(Blazers\) Over 20\.5 Points -110/.test(pv),"prop player's team from SGP_Games");
   a.ok(/Log this bet/.test(pv),"best found");
   click([...$("#pbview").querySelectorAll("button")].find(b=>/Log this bet/.test(b.textContent))); await sleep(50);
   const f=$("#pbview form");
@@ -85,11 +87,23 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(/under your 3% bar|isn't worth betting|EV \+/.test(liveTxt()),"live EV follows typed odds");
     type(si,"12"); type(oi,o0); await sleep(10);
     a.ok(si.value==="12","stake he typed is kept");
+    { // payout instead of odds (Dec 25 2026): Caesars showed only "Pays $211.96 -> $262.45" on $10
+      const pin=f.querySelectorAll("input")[2], ps=f.querySelector("select"); type(si,"10"); type(pin,"262.45"); await sleep(10);
+      console.log("PAYOUT:",oi.value,si.value,"|",liveTxt());
+      a.ok(oi.value==="2525"&&si.value==="10","total payout 262.45 on 10 -> +2525, stake kept"); a.ok(/^At \+2525: EV/.test(liveTxt()),"EV at the payout's odds");
+      a.ok(/That's \+2525 odds: \$252\.45 profit on \$10\./.test(f.textContent),"payout note");
+      ps.value="win"; ps.dispatchEvent(new w.Event("change")); await sleep(5); a.ok(oi.value==="2625","to win 262.45 -> +2625");
+      type(pin,"5"); a.ok(oi.value==="-200","to win 5 on 10 -> -200");
+      type(si,"20"); a.ok(oi.value==="-400","stake change re-figures the odds");
+      ps.value="total"; ps.dispatchEvent(new w.Event("change")); a.ok(/not more than the stake/.test(f.textContent),"payout under stake");
+      type(si,"10"); type(oi,o0); a.ok(pin.value===""&&!/That's/.test(f.textContent),"typing odds clears the payout"); }
     si.value=s0; }
   f.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(600);
   console.log("AFTER LOG:",$("#pbview").textContent.slice(0,300));
   console.log("WRITES:",JSON.stringify(writes.slice(-6)).slice(0,1500));
   a.ok(writes.some(x=>/^Parlay_Legs!A2:P3$/.test(x.range)),"legs written");
+  { const wr=writes.filter(x=>/^Wagers!A\d+:L\d+$/.test(x.range)).pop(), pl=writes.filter(x=>/^Parlay_Legs!A2:P3$/.test(x.range)).pop();
+    a.ok(/Joe X \(Blazers\) Over 20\.5 Points/.test(wr.values[0][5]),"team in the Wagers selection"); a.ok(pl.values.some(r=>r[11]==="Joe X"),"Parlay_Legs keeps the plain name"); }
   a.ok(writes.some(x=>/^Parlay_Boosts!K2$/.test(x.range)&&x.values[0][0]==="Used"),"boost used");
   { // EV when you bet and the boost % go on the Wagers row (Dec 25 2026, Stats > Boosts)
     const ae=writes.filter(x=>/^Wagers!AE\d+$/.test(x.range)).pop(), af=writes.filter(x=>/^Wagers!AF\d+$/.test(x.range)).pop();
@@ -133,5 +147,10 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   a.ok(writes.some(x=>/^App_Errors!A2:F2$/.test(x.range)),"error logged");
   console.log("misses:",[...misses]); console.log("ERRS:",errs.filter(e=>!/test boom/.test(e)));
   a.strictEqual(errs.filter(e=>!/test boom/.test(e)).length,0);
+  { // Other bet form takes a payout too; a bonus-bet part isn't paid back
+    click($("#t-add")); await sleep(50); const E=$("#addform").elements, pin=[...$("#addform").querySelectorAll("label")].find(l=>/Or the payout/.test(l.textContent)).querySelector("input");
+    type(E.stake,"10"); type(pin,"25"); a.ok(E.odds.value==="150","Other bet: 25 back on 10 -> +150");
+    type(E.bonus,"10"); a.ok(E.odds.value==="250","Other bet: bonus bet, 25 back -> +250");
+    type(E.bonus,""); type(E.odds,"-110"); a.ok(pin.value==="","Other bet: odds typed clears payout"); }
   console.log("ALL OK"); process.exit(0);
 })().catch(e=>{ console.log("FAIL",e.message); console.log("ERRS:",errs); process.exit(1); });

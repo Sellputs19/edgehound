@@ -1641,6 +1641,27 @@ function addSign(i){ // phone number pads often have no minus key, so a button f
   i.replaceWith(w); w.append(i,b); }
 function inp(lbl,v,mode,signed){const l=el("label",null,lbl), i=el("input"); i.value=v; i.inputMode=mode; l.append(i); if(signed) addSign(i); return l;}
 const val=l=>l.querySelector("input").value.trim();
+// some books show only what a bet pays, not the odds (Dec 25 2026, Kyle: "enter the total payout and the app will recalculate the odds"):
+// profit = total payout - the cash you put up (a bonus-bet part isn't paid back), or the To win figure as is; American odds = profit/stake x 100
+// when profit is at least the stake, else -100 x stake/profit
+function oddsFromPayout(pay, kind, stake, bonus){ if(!(pay>0)||!(stake>0)) return null; const b=bonus>0&&bonus<=stake?bonus:0;
+  const profit=kind==="win"?pay:pay-(stake-b); if(!(profit>0)) return null;
+  const c=Math.round(profit*100), a=c>=stake*100?Math.round(c/stake):-Math.round(stake*10000/c);   // in cents, so $262.45 on $10 is +2525, not +2524
+  return {odds:Math.abs(a)>=100?a:(a>0?100:-100), profit:c/100}; }
+// a payout box beside an odds box: typing the payout fills the odds (and anything that listens to the odds box); typing odds by hand clears it
+function payoutBox(oi, si, bi, onUse){
+  const pl=el("label",null,"Or the payout it shows ($)"), pi=el("input"); pi.inputMode="decimal"; pi.placeholder="like 262.45"; pl.append(pi);
+  const kl=el("label",null,"That payout is"), ks=el("select"); [["total","Total payout"],["win","To win only"]].forEach(([v,t])=>{ const o=el("option",null,t); o.value=v; ks.append(o); }); kl.append(ks);
+  const note=el("p","mu full"); note.style.margin="0"; let mine=false;
+  const go=()=>{ const p=num(pi.value); note.textContent=""; note.className="mu full"; if(p==null) return;
+    const st=num(si.value), b=bi?num(bi.value)||0:0, r=oddsFromPayout(p,ks.value,st,b);
+    if(!r){ note.className="err full"; note.textContent=!(st>0)?"Enter your stake too, so the payout can be turned into odds.":ks.value==="total"?"That's not more than the "+(b>0?"cash part of your stake ("+m2(st-b)+")":"stake")+". If it's only the winnings, pick To win.":"Enter the winnings."; return; }
+    if(onUse) onUse(); mine=true; oi.value=String(r.odds); oi.dispatchEvent(new Event("input",{bubbles:true})); mine=false;
+    note.textContent="That's "+amer(r.odds)+" odds: "+m2(r.profit)+" profit on "+m2(st)+(b>0?" ("+m2(b)+" of it a bonus bet, which isn't paid back)":"")+"."; };
+  pi.addEventListener("input",go); ks.addEventListener("change",go); si.addEventListener("input",go); if(bi) bi.addEventListener("input",go);
+  oi.addEventListener("input",()=>{ if(!mine&&pi.value){ pi.value=""; note.textContent=""; } });
+  return {nodes:[pl,kl,note], clear:()=>{ pi.value=""; ks.value="total"; note.textContent=""; }};
+}
 
 // one Wagers row: A:L, the bonus part (Z), the scan's book, line and price (U:W), game start (Y), the CLV formula (X),
 // and the Placed? tick on the pick's current Sharp_Scan row, all in one step
@@ -2212,9 +2233,11 @@ function renderLegs(){
 }
 $("#addform").elements.odds.addEventListener("input",()=>{ if(addKind!=="single") plSummary(); });
 $("#addform").elements.matchup.addEventListener("input",()=>{ if(addKind==="sgp") plSave(); });
+let addPay=null;
 function renderAdd(){
   const f=$("#addform");
   if(!f.querySelector(".sgn")){ addSign(f.elements.odds); addSign(f.elements.line); }
+  if(!addPay){ const E=f.elements, hint=E.bonus.closest("label").nextElementSibling; addPay=payoutBox(E.odds,E.stake,E.bonus); hint.after(...addPay.nodes); }
   const fill=(n,list)=>{const s=f.elements[n]; if([...s.options].map(o=>o.value).join("|")===list.join("|")) return; const was=s.value; s.textContent=""; list.forEach(x=>{const o=el("option",null,x);o.value=x;s.append(o);}); if(was&&list.includes(was)) s.value=was;};
   fill("book",BOOKS); fill("sport",SPORTS); fill("market",MARKETS);
   if(!f.elements.stake.value) f.elements.stake.value=unit;
@@ -2238,7 +2261,7 @@ $("#addform").onsubmit=async ev=>{
     const res=await logBet(o,null,false);
     m.textContent=(res.queued?savedText(res,o.sel+" "+amer(o.odds)+" at "+o.book+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+"."):"Logged on Wagers, row "+res.row+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+".")
       +(multi?" Settle it in Open bets when it's over; the scan doesn't grade parlays.":"");
-    f.reset(); E.stake.value=unit; E.line.value=0;
+    f.reset(); E.stake.value=unit; E.line.value=0; if(addPay) addPay.clear();
     if(multi){ plLegs=[]; plSaved.game=""; plSave(); renderLegs(); }
     busy=false; if(res.queued) renderAll(); else await load();
   }catch(e){ m.textContent=errText(e)+partNote(); }
@@ -2963,8 +2986,23 @@ async function pbLoad(force){
     pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbGames=pbGamesParse(games); pbAt=Date.now(); }
   catch(e){ pbErr=errText(e); }
   pbBusy=false; if(pbErr){ renderPB(); pbPicksRefresh(); return; }
-  boostLoadPin(true).then(()=>{ renderPB(); pbPicksRefresh(); });
+  Promise.all([boostLoadPin(true),pbTeamsLoad()]).then(()=>{ renderPB(); pbPicksRefresh(); });
   renderPB();
+}
+// each prop player's team (Dec 25 2026, Kyle: "it would be helpful if it listed what teams the player plays for"): the props run saves every
+// NBA game's ESPN rosters on SGP_Games (F = {player name: "H" or "A"}, D/E = home/away). Read only the event IDs, then just the rows for
+// games on Props_Lines. The team goes in the shown text and the Wagers selection; Parlay_Legs keeps the plain player name for grading.
+let pbTeams={};
+function pbNorm(n){ return String(n||"").normalize("NFKD").replace(/[^\x00-\x7f]/g,"").toLowerCase().replace(/-/g," ").replace(/[^a-z ]/g,"").split(/\s+/).filter(w=>w&&!["jr","sr","ii","iii","iv","v"].includes(w)).join(" "); }
+function pbNick(t){ const w=String(t||"").replace("Trail Blazers","Blazers").trim().split(/\s+/); return w[w.length-1]||""; }
+async function pbTeamsLoad(){
+  const need=new Set((pbProps||[]).map(x=>String(x.event)).filter(e=>!pbTeams[e]));
+  if(need.size) try{ const ids=await get("SGP_Games!A2:A5000"), at=[]; (ids||[]).forEach((r,i)=>{ if(r&&need.has(String(r[0]))) at.push(i+2); });
+    if(at.length){ const v=await get(`SGP_Games!A${Math.min(...at)}:F${Math.max(...at)}`);
+      (v||[]).forEach(r=>{ if(!r||!need.has(String(r[0]))) return; let m={}; try{ m=JSON.parse(r[5]||"{}"); }catch(e){}
+        const t={}; Object.keys(m).forEach(k=>{ const n=pbNick(m[k]==="H"?r[3]:m[k]==="A"?r[4]:""); if(n) t[k]=n; }); pbTeams[String(r[0])]=t; }); } }
+  catch(e){}   // no teams is fine: names show without them
+  (pbProps||[]).forEach(x=>{ const t=(pbTeams[String(x.event)]||{})[pbNorm(x.player)]||""; x.team=t; x.sel=x.player+(t?" ("+t+")":"")+" "+x.side+" "+x.line+" "+x.market; });
 }
 function pbLegText(x){ return (x.prop?x.sel:plLegText({sel:cleanSel(x.sel,x.market),market:x.market,line:x.market==="Spread"?ownLine({market:x.market,sel:x.sel,line:x.line,side:x.side}):x.line}))+" "+amer(x.us); }
 function pbHead(b){ return b.book+" · "+(b.boost!=null?b.boost+"% ":"")+(b.kind==="single"?"profit boost":"parlay boost"+(b.nmin?" · "+b.nmin+(b.nmax&&b.nmax>b.nmin?"-"+b.nmax:"")+" legs":""))+(b.maxBet?" · max "+usd0(b.maxBet):""); }
@@ -3123,7 +3161,8 @@ function pbLogForm(b, lg){
     if(!stakeMine) si.value=good&&st?String(st):""; };
   oi.addEventListener("input",recheck); si.addEventListener("input",()=>{ stakeMine=true; });
   recheck();
-  f.append(odds,stake,live,el("p","mu full","Logged as one Wagers row at the boosted odds, with each leg saved so its closing line gives this bet a CLV. The boost is marked used."),row,msg);
+  const payB=payoutBox(oi,si,null,()=>{ stakeMine=true; });   // a payout is for the stake you bet, so the Stake box stops following the EV
+  f.append(odds,stake,...payB.nodes,live,el("p","mu full","Logged as one Wagers row at the boosted odds, with each leg saved so its closing line gives this bet a CLV. The boost is marked used."),row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return; const o=num(val(odds)), st=num(val(stake));
     if(!(o&&Math.abs(o)>=100)){ msg.textContent="Enter odds like +350."; return; } if(!(st>0)){ msg.textContent="Enter a stake."; return; }
     busy=true; save.disabled=true; msg.textContent="Saving…";
