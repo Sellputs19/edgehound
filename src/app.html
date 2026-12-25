@@ -1474,7 +1474,7 @@ let plAt=0, plBusy=false; const plWait=[];
 async function pinLinesFresh(cb){
   if(cb) plWait.push(cb);
   if(plBusy||!mcp||(boostPinRows&&Date.now()-plAt<180e3)){ if(!plBusy){ plWait.splice(0).forEach(f=>{ try{ f(); }catch(e){} }); } return; }
-  plBusy=true; try{ boostPinRows=boostPinParse(await get("Pinnacle_Lines!A2:K1500")); plAt=Date.now(); }catch(e){}
+  plBusy=true; try{ boostPinRows=boostPinParse(await get("Pinnacle_Lines!A2:X1500")); plAt=Date.now(); }catch(e){}
   plBusy=false; plWait.splice(0).forEach(f=>{ try{ f(); }catch(e){} });
 }
 function showRecheck(box,p,key,typed,book,typedLine){
@@ -2594,14 +2594,15 @@ function renderBoost(){
 // Parlay EV = chance every leg wins (Pinnacle no-vig, legs from different games) x (1 + (parlay decimal - 1) x (1 + boost)) - 1.
 const PB_TAB="Parlay_Boosts", PB_LINE_BOOKS=["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet","Hard Rock Bet"];
 const PB_PROP_BOOKS=["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet"];
-let pbFBook=store.get("pbBook","all"), pbRows=null, pbErr="", pbBusy=false, pbForm=false, pbMsg="", pbProps=null, pbAt=0, pbLog=null, pbBonus=store.get("pbBonus",{book:"",amt:"",legs:"1"});
+let pbGames=null, pbFBook=store.get("pbBook","all"), pbRows=null, pbErr="", pbBusy=false, pbForm=false, pbMsg="", pbProps=null, pbAt=0, pbLog=null, pbBonus=store.get("pbBonus",{book:"",amt:"",legs:"1"});
 function pbTime(s){ const m=String(s||"").trim().match(/^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d?):(\d\d))?/); if(m) return Date.UTC(+m[1],m[2]-1,+m[3],m[4]!=null?+m[4]:23,m[5]!=null?+m[5]:59)-AZ_OFFSET_H*3600e3;
   const u=String(s||"").trim().match(/^(\d\d?)\/(\d\d?)\/(\d{2,4})(?:\s+(\d\d?):(\d\d)(?::\d\d)?\s*([AP]M)?)?/i); if(!u) return null; let h=u[4]!=null?+u[4]:23; const mi=u[5]!=null?+u[5]:59;
   if(u[6]){ h=h%12+(/p/i.test(u[6])?12:0); } const y=+u[3]<100?2000+ +u[3]:+u[3]; return Date.UTC(y,u[1]-1,+u[2],h,mi)-AZ_OFFSET_H*3600e3; }
 function parsePB(values){
   return (values||[]).map((r,i)=>{ r=r||[]; const c=k=>r[k]==null?"":String(r[k]).trim();
     return {row:i+2, book:c(1), boost:num(c(2)), nmin:num(c(3)), nmax:num(c(4)), mlo:num(c(5)), mtot:num(c(6)), maxBet:num(c(7)), expires:c(8), expMs:pbTime(c(8)), sports:c(9),
-      status:c(10), note:c(11), checked:c(12), bestNow:c(13), bestEv:num(c(14)), kind:/^single/i.test(c(18))?"single":"parlay", bets:c(19).toLowerCase()||"both"}; }).filter(b=>b.book);
+      status:c(10), note:c(11), checked:c(12), bestNow:c(13), bestEv:num(c(14)), kind:/^single/i.test(c(18))?"single":"parlay", bets:c(19).toLowerCase()||"both",
+      games:c(20).split("|").map(x=>x.trim()).filter(Boolean), gameNames:c(21)}; }).filter(b=>b.book);
 }
 function pbIsOpen(b, nowMs){ return (!b.status||/^open$/i.test(b.status))&&!(b.expMs&&b.expMs<=nowMs); }
 function pbGameLegs(rows){ const out=[]; (rows||[]).forEach(r=>{ if(!r.event||!(r.fair>0&&r.fair<1)) return; (r.books||[]).forEach((us,j)=>{ if(us==null||Math.abs(us)<100) return;
@@ -2615,7 +2616,8 @@ function pbPropLegs(values){ const out=[], now=Date.now(); (values||[]).forEach(
 const PB_SPORT_GROUPS={soccer:TG_SOCCER, ncaa:["ncaab","ncaaf"], college:["ncaab","ncaaf"], "ncaa basketball":["ncaab"], "college basketball":["ncaab"], "ncaa football":["ncaaf"], "college football":["ncaaf"], hockey:["nhl","ahl"], basketball:["nba","ncaab","euroleague"], football:["nfl","ncaaf"]};
 function pbSportFits(words, code){ code=String(code||"").toLowerCase(); return words.some(w=>w===code||w===tag(code).toLowerCase()||(PB_SPORT_GROUPS[w]||[]).includes(code)); }
 function pbLegsFor(b, legs, nowMs){ const sp=String(b.sports||"").toLowerCase().split(/[|,\/]/).map(x=>x.trim().replace(/\s+/g," ")).filter(Boolean), lo=b.mlo!=null&&Math.abs(b.mlo)>=100?toDec(b.mlo):null;
-  return legs.filter(x=>bookKey(x.book)===bookKey(b.book)&&x.startMs&&x.startMs-nowMs>=10*60e3&&(lo==null||x.dec>=lo-1e-9)&&(!sp.length||pbSportFits(sp,x.sport))&&
+  const gm=b.games&&b.games.length?new Set(b.games):null;
+  return legs.filter(x=>(!gm||gm.has(String(x.event)))&&bookKey(x.book)===bookKey(b.book)&&x.startMs&&x.startMs-nowMs>=10*60e3&&(lo==null||x.dec>=lo-1e-9)&&(gm||!sp.length||pbSportFits(sp,x.sport))&&
     (b.bets.startsWith("prop")?x.prop:b.bets.startsWith("game")?!x.prop:true)); }
 function pbCombos(pool, nmin, nmax, score){
   const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
@@ -2634,7 +2636,8 @@ function pbStake(ev, pay, cap){ if(!(ev>0)||!(pay>1)) return null; const lim=Mat
 function pbAllLegs(){ return pbGameLegs(boostPinRows).concat(pbProps||[]); }
 async function pbLoad(force){
   if(pbBusy||!mcp||(!force&&pbRows&&Date.now()-pbAt<3*60e3)) return; pbBusy=true; pbErr=""; renderPB();
-  try{ const [rows,props]=await Promise.all([get(PB_TAB+"!A2:T200"),get("Props_Lines!A2:Q3000").catch(()=>[])]); pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbAt=Date.now(); }
+  try{ const [rows,props,games]=await Promise.all([get(PB_TAB+"!A2:V200"),get("Props_Lines!A2:Q3000").catch(()=>[]),get("Upcoming_Games!A2:D3000").catch(()=>[])]);
+    pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbGames=pbGamesParse(games); pbAt=Date.now(); }
   catch(e){ pbErr=errText(e); }
   pbBusy=false; if(pbErr){ renderPB(); pbPicksRefresh(); return; }
   boostLoadPin(true).then(()=>{ renderPB(); pbPicksRefresh(); });
@@ -2642,6 +2645,48 @@ async function pbLoad(force){
 }
 function pbLegText(x){ return (x.prop?x.sel:plLegText({sel:cleanSel(x.sel,x.market),market:x.market,line:x.market==="Spread"?ownLine({market:x.market,sel:x.sel,line:x.line,side:x.side}):x.line}))+" "+amer(x.us); }
 function pbHead(b){ return b.book+" · "+(b.boost!=null?b.boost+"% ":"")+(b.kind==="single"?"profit boost":"parlay boost"+(b.nmin?" · "+b.nmin+(b.nmax&&b.nmax>b.nmin?"-"+b.nmax:"")+" legs":""))+(b.maxBet?" · max "+usd0(b.maxBet):""); }
+// ---- game-specific boosts (Dec 24 2026, Kyle: books "offer boosts on specific games ... make it possible to add these game specific boosts",
+// "minimal effort as far as me typing"). Parlay_Boosts U = the games' Odds API event IDs joined with "|", V = their names. The form lists
+// upcoming games to tap (Upcoming_Games: the next 8 days, written by each daily scan from the free events list; plus Pinnacle_Lines games),
+// with sport chips and an optional team search. A boost with games set only prices bets on those games, here and in the scan.
+function pbGamesParse(values){ return (values||[]).map(r=>({sport:String(r[0]||"").toLowerCase(), startMs:Date.parse(r[1])||null, matchup:String(r[2]||""), event:String(r[3]||"")})).filter(g=>g.event&&g.matchup&&g.startMs); }
+function pbGameList(nowMs){ const m=new Map();
+  (pbGames||[]).forEach(g=>{ if(g.startMs>nowMs) m.set(g.event,g); });
+  (boostPinRows||[]).forEach(r=>{ const t=Date.parse(r.startUtc); if(r.event&&!m.has(r.event)&&t>nowMs) m.set(r.event,{sport:String(r.sport||"").toLowerCase(),startMs:t,matchup:r.matchup,event:r.event}); });
+  return [...m.values()].sort((a,b)=>a.startMs-b.startMs||a.matchup.localeCompare(b.matchup)); }
+function pbGamesText(b){ return b.gameNames||(b.games.length===1?"1 game":b.games.length+" games"); }
+// why a game-limited boost has no bet: a parlay needs legs from 2+ games; a game outside the scan's 24-hour window has no prices yet
+function pbGameWhy(b, legs){
+  if(!b.games||!b.games.length) return "";
+  const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2);
+  if(!single&&b.games.length<nmin) return "Same game parlays can't be priced (legs from one game move together). Pick "+nmin+"+ games, or make it a profit boost.";
+  const gm=new Set(b.games); if(!legs.some(x=>gm.has(String(x.event)))) return pbGamesText(b)+" isn't priced yet. Scans price games starting within 24 hours.";
+  return ""; }
+function pbPicker(st, onChange){   // st: {sel:[{event,matchup,sport,startMs}], open, sport, q}
+  const w=el("div","full"); w.append(el("div","mu","Game (blank = any game)"));
+  const draw=()=>{ w.textContent=""; w.append(el("div","mu","Game (blank = any game; pick it when the book limits the boost to a game)"));
+    if(st.sel.length){ const cs=el("div","chseg"); st.sel.forEach(g=>{ const c=el("button","chip",g.matchup+" · "+azText(g.startMs,true)+"  ×"); c.type="button"; c.setAttribute("aria-pressed","true");
+        c.setAttribute("aria-label","Remove "+g.matchup); c.onclick=()=>{ st.sel=st.sel.filter(x=>x.event!==g.event); onChange(); draw(); }; cs.append(c); }); w.append(cs); }
+    const tg=el("button","btn alt",st.open?"Close the list":st.sel.length?"Add another game":"Pick a game"); tg.type="button"; tg.onclick=()=>{ st.open=!st.open; draw(); if(st.open&&!pbGames&&!boostPinRows) boostLoadPin(); }; w.append(tg);
+    if(!st.open) return;
+    const now=Date.now(), all=pbGameList(now).filter(g=>!st.sel.some(x=>x.event===g.event));
+    if(!all.length){ w.append(el("p","sub",pbGames==null&&!boostPinRows?"Loading games…":"No upcoming games on the sheet yet. The next scan adds them.")); return; }
+    const sports=[...new Set(all.map(g=>g.sport))].sort((a,b)=>tag(a).localeCompare(tag(b)));
+    if(st.sport!=="all"&&!sports.includes(st.sport)) st.sport="all";
+    const cs=el("div","chseg"); [["all","All"]].concat(sports.map(x=>[x,tag(x)])).forEach(([v,t])=>{ const c=el("button","chip",t); c.type="button"; c.setAttribute("aria-pressed",String(st.sport===v));
+      c.onclick=()=>{ st.sport=v; draw(); }; cs.append(c); }); w.append(cs);
+    const ql=el("label",null,"Team (optional)"), qi=el("input"); qi.autocomplete="off"; qi.placeholder="A few letters, like Iowa"; qi.value=st.q||""; ql.append(qi); w.append(ql);
+    const list=el("div"); w.append(list);
+    const fill=()=>{ list.textContent=""; const words=String(st.q||"").toLowerCase().split(/\s+/).filter(Boolean);
+      const hits=all.filter(g=>(st.sport==="all"||g.sport===st.sport)&&words.every(x=>(g.matchup+" "+tag(g.sport)).toLowerCase().includes(x)));
+      hits.slice(0,30).forEach(g=>{ const b=el("button","btn alt"); b.type="button"; b.style.cssText="width:100%;text-align:left;margin-top:6px;padding:8px 12px;height:auto;display:block";
+        b.append(el("b",null,g.matchup), el("div","mu",tag(g.sport)+" · "+azText(g.startMs,true)));
+        b.onclick=()=>{ st.sel.push(g); st.open=false; st.q=""; onChange(); draw(); }; list.append(b); });
+      if(!hits.length) list.append(el("p","sub","No upcoming game matches that."));
+      else if(hits.length>30) list.append(el("p","sub","Showing the first 30 by start time. Tap a sport or type a team to narrow it.")); };
+    qi.addEventListener("input",()=>{ st.q=qi.value; fill(); }); qi.addEventListener("keydown",e=>{ if(e.key==="Enter") e.preventDefault(); });
+    fill(); };
+  draw(); return w; }
 function renderPB(){
   const box=$("#pbview"); if(!box) return; box.textContent="";
   box.append(el("h2",null,"Your boosts"));
@@ -2708,7 +2753,7 @@ function pbPickCard(x){
   const b=x.b, best=x.best, c=el("div","card pbpick");
   c.append(el("div","top",(best.legs.length>1?best.legs.length+"-leg parlay":"Boosted single")+" · "+b.book));
   c.append(el("div","sel",pbHead(b)));
-  c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.note?" · "+b.note:"")));
+  c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):"")+(b.note?" · "+b.note:"")));
   const l=el("div"); best.legs.forEach(g=>l.append(el("div",null,(best.legs.length>1?"• ":"")+pbLegText(g)+(g.prop?"":" ("+g.matchup+")")))); c.append(l);
   c.append(el("div","ok",(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(x.stake?" · bet $"+x.stake:"")));
   const r=el("div","row"), lg=el("button","btn","Log this bet"), sk=el("button","btn alt","Skip");
@@ -2723,9 +2768,9 @@ function pbPickCard(x){
 function pbPicksRefresh(){ if(pbPicksWant&&(pbPicksOnly||rule==="tg")&&!pbBusy&&!boostPinBusy&&((pbRows&&boostPinRows)||pbErr||boostPinErr)){ pbPicksWant=false; renderRules(); renderPicks(); } }
 function pbCard(b, legs, now){
   const c=el("div","card"); c.append(el("div","sel",pbHead(b)));
-  c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.sports?" · "+b.sports:"")+(b.bets!=="both"?" · "+(b.bets.startsWith("prop")?"props only":"game lines only"):"")+(b.note?" · "+b.note:"")));
+  c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):b.sports?" · "+b.sports:"")+(b.bets!=="both"?" · "+(b.bets.startsWith("prop")?"props only":"game lines only"):"")+(b.note?" · "+b.note:"")));
   const best=legs.length?pbBest(b,legs,now):null;
-  if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
+  if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):pbGameWhy(b,legs)||"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
   else { const stake=pbStake(best.ev,best.pay,b.maxBet), good=best.ev*100>=BARS.parlayMin;
     const l=el("div"); best.legs.forEach(x=>l.append(el("div",null,(best.legs.length>1?"• ":"")+pbLegText(x)+(x.prop?"":" ("+x.matchup+")")))); c.append(l);
     c.append(el("div",good?"ok":"mu",(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?" · bet $"+stake:"")+(good?"":" (under your "+BARS.parlayMin+"% bar)")));
@@ -2792,21 +2837,27 @@ function pbAddForm(){
   const mtot=inp("Parlay at least (odds, blank = any)","","decimal",true), mx=inp("Max bet ($)","","decimal");
   const exp=el("label",null,"Expires"), ei=el("input"); ei.type="datetime-local"; ei.value=new Date(Date.now()).toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,10)+"T23:59"; exp.append(ei);
   const sp=inp("Sports (blank = any; like NBA, Soccer or NCAA)","","text"), note=inp("Note","","text");
+  let expTouched=false; ei.addEventListener("input",()=>{ expTouched=true; });
+  const gst={sel:[], open:false, sport:"all", q:""};
+  const gp=pbPicker(gst,()=>{ sp.classList.toggle("hidden",gst.sel.length>0);   // a picked game sets the sport; the boost ends when its last game starts
+    if(gst.sel.length&&!expTouched){ const t=Math.max(...gst.sel.map(g=>g.startMs)); ei.value=new Date(t).toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16).replace(" ","T"); } });
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Save boost"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ pbForm=false; renderPB(); }; row.append(save,cancel);
   const ks=kind.querySelector("select"), sync=()=>{ const s=ks.value==="single"; [nmin,nmax,mtot].forEach(x=>x.classList.toggle("hidden",s)); }; ks.addEventListener("change",sync); sync();
-  f.append(lb,kind,bets,pct,nmin,nmax,mlo,mtot,mx,exp,sp,note,row,msg);
+  f.append(lb,kind,gp,bets,pct,nmin,nmax,mlo,mtot,mx,exp,sp,note,row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return;
     const p=num(val(pct)), single=ks.value==="single", n1=single?1:num(val(nmin)), n2=num(val(nmax)), lo=num(val(mlo)), to=num(val(mtot)), m=num(val(mx));
     if(!(p>0)){ msg.textContent="Enter the boost, like 30 for 30%."; return; }
     if(!single&&!(n1>=2&&n1<=6)){ msg.textContent="Legs needed has to be 2 to 6."; return; }
     if(lo!=null&&Math.abs(lo)<100||to!=null&&Math.abs(to)<100){ msg.textContent="Odds look like -200 or +300 (or leave them blank)."; return; }
     if(!ei.value){ msg.textContent="Pick when the boost expires."; return; }
+    if(!single&&gst.sel.length&&gst.sel.length<Math.max(2,n1||2)){ msg.textContent="A parlay boost needs legs from "+Math.max(2,n1||2)+" games (same game parlays can't be priced). Pick more games, or choose Profit boost."; return; }
     const now=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
-    const rowV=[now, bk.value, p, single?1:n1, single?1:(n2&&n2>=n1?n2:""), lo==null?"":lo, single||to==null?"":to, m==null?"":m, ei.value.replace("T"," "), val(sp), "Open", val(note), "", "", "", "", "", "", single?"Single":"Parlay", ks&&$("#pb-bets").value==="props"?"Props":$("#pb-bets").value==="game"?"Game lines":"Both"];
+    const rowV=[now, bk.value, p, single?1:n1, single?1:(n2&&n2>=n1?n2:""), lo==null?"":lo, single||to==null?"":to, m==null?"":m, ei.value.replace("T"," "), val(sp), "Open", val(note), "", "", "", "", "", "", single?"Single":"Parlay", ks&&$("#pb-bets").value==="props"?"Props":$("#pb-bets").value==="game"?"Game lines":"Both",
+      gst.sel.map(g=>g.event).join("|"), gst.sel.map(g=>g.matchup).join(", ")];
     busy=true; save.disabled=true; msg.textContent="Saving…";
-    try{ const res=await saveChange("boost","pbnew",bk.value+" "+p+"% boost",{append:{range:PB_TAB+"!A1:A200",first:1,max:200,full:"Parlay_Boosts is full past row 200."},writes:[{range:PB_TAB+"!A{r}:T{r}",values:[rowV]}]});
-      busy=false; pbForm=false; pbMsg="Saved: "+bk.value+" "+p+"% "+(single?"profit":"parlay")+" boost. The next scan checks it."; pbRows=null; pbLoad(true); }
+    try{ const res=await saveChange("boost","pbnew",bk.value+" "+p+"% boost",{append:{range:PB_TAB+"!A1:A200",first:1,max:200,full:"Parlay_Boosts is full past row 200."},writes:[{range:PB_TAB+"!A{r}:V{r}",values:[rowV]}]});
+      busy=false; pbForm=false; pbMsg="Saved: "+bk.value+" "+p+"% "+(single?"profit":"parlay")+" boost"+(gst.sel.length?" on "+gst.sel.map(g=>g.matchup).join(", "):"")+". The next scan checks it."; pbRows=null; pbLoad(true); }
     catch(e){ busy=false; msg.textContent=errText(e); save.disabled=false; } };
   return f;
 }

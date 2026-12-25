@@ -15,7 +15,9 @@ const sheet=Object.assign({},fx,{
  "Edge_Life!A2:J3000":[["e1|Moneyline||home","ncaab","A1 @ B1","T1 home",lg(t0),lg(last),2,2,"Present","",120,120,iso(st)],
                        ["e5|Spread|-2.5|home","ncaab","A5 @ B5","T5",lg(t0),lg(t0),2,1,"Gone",lg(last),-108,-108,iso(st)]],
  "Book_Limits!A2:I1000":[[46356,"Bally Bet","NCAAB","Moneyline",145,50,10,14.5,"first day limited"]],
- "Parlay_Boosts!A2:T200":[["2026-12-24 08:00","FanDuel","30","2","","","","25","2026-12-25 23:59","","Open","","","","","","","","Parlay","Both"]],
+ "Parlay_Boosts!A2:V200":[["2026-12-24 08:00","FanDuel","30","2","","","","25","2026-12-25 23:59","","Open","","","","","","","","Parlay","Both"],
+   ["2026-12-24 09:00","FanDuel","25","1","1","","","","2026-12-27 23:59","NFL","Open","","","","","","","","Single","Game lines","g2","G2 @ H2"]],
+ "Upcoming_Games!A2:D3000":[["ncaaf",iso(now+50*3600e3),"Iowa @ Notre Dame","u1"],["nfl",iso(now+60*3600e3),"Bears @ Lions","u2"]],
  "Props_Lines!A2:Q3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
  "Pinnacle_Lines!A2:X1500":[1,2,3,4].map(i=>[lg(now-5*60e3),"nba","x","G"+i+" @ H"+i,"Moneyline","H"+i,"-110","0.51","-105","FanDuel","2.0","g"+i,"home","",iso(st+i*3600e3),-105,-110,"","","","","","",""]),
  "Sharp_Scan!A2:X3000":null, "Calc!F2:O401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]], "Parlay_Boosts!A1:A200":[["Added"],["x"]], "Book_Limits!A1:A1000":[["Date"],["x"]]
@@ -93,7 +95,30 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   click([...$("#pbview").querySelectorAll("button")].find(b=>/Add a boost/.test(b.textContent))); await sleep(50);
   const af=[...$("#pbview").querySelectorAll("form")].pop(); const ai=[...af.querySelectorAll("input")]; type(ai[0],"25"); 
   af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
-  const nw=writes.filter(x=>/^Parlay_Boosts!A3:T3$/.test(x.range)).pop(); console.log("NEW BOOST:",JSON.stringify(nw&&nw.values)); a.ok(nw,"boost added");
+  const nw=writes.filter(x=>/^Parlay_Boosts!A3:V3$/.test(x.range)).pop(); console.log("NEW BOOST:",JSON.stringify(nw&&nw.values)); a.ok(nw,"boost added");
+  a.ok(nw.values[0][20]===""&&nw.values[0][21]==="","no game = any game");
+  { // game-specific boost (Dec 24 2026): the card prices only its game; the form picks a game with taps and fills the expiry
+    const gc=[...$("#pbview").querySelectorAll(".card")].find(c=>/25% profit boost/.test(c.textContent)&&/only G2 @ H2/.test(c.textContent));
+    console.log("GAME BOOST:",gc&&gc.textContent.slice(0,240)); a.ok(gc,"game boost card");
+    a.ok(/H2 ML -105/.test(gc.textContent)&&!/H1|H3|H4/.test(gc.textContent.replace(/G2 @ H2/g,"")),"only that game priced (NFL word ignored)");
+    click([...$("#pbview").querySelectorAll("button")].find(b=>/Add a boost/.test(b.textContent))); await sleep(50);
+    const gf=[...$("#pbview").querySelectorAll("form")].pop(); const pk=[...gf.querySelectorAll("button")].find(b=>b.textContent==="Pick a game");
+    a.ok(pk,"Pick a game button"); click(pk); await sleep(20);
+    const chips=[...gf.querySelectorAll(".chseg .chip")].map(c=>c.textContent); console.log("SPORT CHIPS:",chips); a.ok(chips.includes("NCAAF")&&chips.includes("All"),"sport chips");
+    click([...gf.querySelectorAll(".chseg .chip")].find(c=>c.textContent==="NCAAF")); await sleep(20);
+    const opts=[...gf.querySelectorAll("button b")].map(b=>b.textContent); console.log("GAMES:",opts); a.ok(opts.length===1&&opts[0]==="Iowa @ Notre Dame","sport chip filters the list");
+    click([...gf.querySelectorAll("button")].find(b=>/Iowa @ Notre Dame/.test(b.textContent))); await sleep(20);
+    a.ok([...gf.querySelectorAll(".chip")].some(c=>/Iowa @ Notre Dame/.test(c.textContent)),"picked game chip");
+    const ex=gf.querySelector("input[type=datetime-local]").value; console.log("EXPIRES:",ex);
+    a.ok(ex===new Date(now+50*3600e3).toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16).replace(" ","T"),"expiry = game start");
+    const gi=[...gf.querySelectorAll("input")]; type(gi.find(i=>i.inputMode==="decimal"),"25");
+    gf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(50);
+    a.ok(/same game parlays can't be priced/.test(gf.textContent),"parlay on one game refused");
+    const ks=gf.querySelector("#pb-kind"); ks.value="single"; ks.dispatchEvent(new w.Event("change"));
+    gf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
+    const gw=writes.filter(x=>/^Parlay_Boosts!A3:V3$/.test(x.range)).pop(); console.log("GAME ROW:",JSON.stringify(gw.values));
+    a.ok(gw.values[0][20]==="u1"&&gw.values[0][21]==="Iowa @ Notre Dame"&&gw.values[0][18]==="Single","game saved on U:V");
+  }
   // bonus card
   a.ok(/Best use of a bonus bet/.test($("#pbview").textContent)); a.ok(!/Book shows/.test($("#pbview").textContent),"no note text in books");
   // timing missed card
