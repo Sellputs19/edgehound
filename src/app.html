@@ -1659,6 +1659,7 @@ function renderOpen(){
   const box=$("#open"); box.textContent="";
   const key=w=>w.start||(w.day!=null?w.day+0.9999:1e9); // no start time: after that day's timed games
   const open=wagers.filter(w=>w.result==="Pending"||w.result==="").sort((a,b)=>key(a)-key(b)||a.row-b.row);
+  if(open.some(w=>/^parlay$/i.test(String(w.market||"").trim()))) hedgeLegsLoad();   // legs for the Hedge button (one leg left)
   if(!open.length){ box.append(el("p","empty","No open bets. Bets from the scan settle by themselves within about 30 minutes of the result.")); return; }
   const tot=list=>({risk:list.reduce((t,w)=>t+cashPart(w),0), win:list.reduce((t,w)=>t+payout(w.odds,w.stake),0)});
   const books=bookGroups(open).map(g=>({...g, n:open.filter(w=>bookKey(w.book)===g.key).length}));
@@ -1685,6 +1686,8 @@ function openCard(w){
     top.append(el("span","tag",w.sport+" · "+w.market), el("span",began?"when began":"when",st?(began?"Started ":"")+azText(serialToMs(st),true):String(w.date)+", no start time"));
     c.append(top, el("div","sel",w.sel+(w.market!=="Moneyline"&&w.line!==""&&w.line!=="0"?" "+w.line:"")), el("div","mu",w.matchup||""));
     const pr=el("div","price"), a=el("span"); a.append(el("b",null,amer(w.odds))," "+w.book); pr.append(a, el("span",null,m2(w.stake||0)+(w.bonus>0?" ("+m2(w.bonus)+" bonus)":"")+" to win $"+payout(w.odds,w.stake).toFixed(2))); c.append(pr);
+    const hs=hedgeState(w);
+    if(hs){ const l=hs.leg, own=l.market==="Prop"?l.line:hOwn(l.market,l.side,l.line); c.append(el("div","mu","1 leg left: "+(l.market==="Prop"?l.sel:hedgeLabel(l,l.side,own))+" · "+l.matchup)); }
     if(w.scanBook){ const cv=betClv(w,scanFor(w,picks)), cl=el("div","mu clv");
       if(cv.state==="ok"){ const v=el("b",cv.clv>0?"pos":cv.clv<0?"neg":null,(cv.clv>0?"+":"")+cv.clv.toFixed(2)+"%"); cl.append("CLV ",v," · close "+amer(decToAmer(1/cv.close))+" fair"); }
       else if(cv.state==="line") cl.textContent="CLV: your line differs from the scan's";
@@ -1693,9 +1696,222 @@ function openCard(w){
       c.append(cl); }
     const row=el("div","row"), msg=el("div"), qw=qFor(queue,"settle",w.row)[0];
     [["Win","btn"],["Loss","btn pink"],["Push","btn alt"]].forEach(([res,cls])=>{const b=el("button",cls,res); b.onclick=()=>settle(w,res,msg,row); b.disabled=!!qw; row.append(b);});
-    const co=el("button","btn alt","Cash out"); co.onclick=()=>{cashForm=cashForm===w.row?null:w.row; renderOpen();}; co.disabled=!!qw; row.append(co);
+    const co=el("button","btn alt","Cash out"); co.onclick=()=>{cashForm=cashForm===w.row?null:w.row; hedgeForm=null; renderOpen();}; co.disabled=!!qw; row.append(co);
+    if(hs){ const hb=el("button","btn alt","Hedge"); hb.id="hedge-"+w.row; hb.onclick=()=>{ hedgeForm=hedgeForm===w.row?null:w.row; cashForm=null; renderOpen();
+      if(hedgeForm===w.row) pinLinesFresh(()=>{ if(hedgeForm===w.row) renderOpen(); }); }; row.append(hb); }
     if(qw) c.append(el("div","wait",qw.label+": saved on this phone, waiting for signal."));
-    c.append(row,msg); if(cashForm===w.row) c.append(cashOutForm(w,false)); return c;
+    c.append(row,msg); if(cashForm===w.row) c.append(cashOutForm(w,false)); if(hs&&hedgeForm===w.row) c.append(hedgeCard(w,hs)); return c;
+}
+// ---- Hedge a parlay's last leg (Dec 25 2026, Kyle: "a suggested bet to hedge ... enter the best odds and line ... how much to bet and how much
+// profit I would guarantee ... Or is it better to let it ride?"; only parlays with exactly one leg left). Legs and their results come from
+// Parlay_Legs (Q = leg result from the scan's parlay auto-grade). R = what the parlay pays back if it wins (cash stake back + profit, from the
+// Wagers row's own odds, stake and bonus part). The hedge that pays the same either way is H = R / d (d = the hedge's decimal price), and it locks
+// in profit W - H (W = the parlay's profit). Ride vs hedge is judged on Pinnacle's no-vig chance (Pinnacle_Lines, Shin, same as scan.py); when your line
+// or the hedge line isn't Pinnacle's, results are spread out normally around Pinnacle's line (EST_SD, same as the line estimate), which also
+// prices the middle (both bets win) or the gap (both lose).
+let hLegs=null, hLegsAt=0, hLegsBusy=false, hedgeForm=null; const hedgeIn={};
+function parseHedgeLegs(values){
+  const by={}; (values||[]).forEach(r=>{ if(!r) return; const row=num(r[0]); if(!row) return;
+    (by[row]=by[row]||[]).push({n:num(r[4]), book:String(r[2]||""), event:String(r[5]||""), sport:String(r[6]||"").toLowerCase(), matchup:String(r[7]||""), market:String(r[8]||"").trim(),
+      side:String(r[9]||"").trim().toLowerCase(), line:num(r[10]), sel:String(r[11]||"").trim(), price:num(r[12]), startMs:Date.parse(r[13])||null, result:String(r[16]||"").trim()}); });
+  return by;
+}
+async function hedgeLegsLoad(force){
+  if(hLegsBusy||!mcp||(!force&&hLegsAt&&Date.now()-hLegsAt<180e3)) return; hLegsBusy=true;
+  try{ hLegs=parseHedgeLegs(await get("Parlay_Legs!A2:R2000")); }catch(e){}
+  hLegsAt=Date.now(); hLegsBusy=false; renderOpen();
+}
+// {leg (the one left), legs, voided} for a parlay with saved legs, none lost and exactly one without a result; else null
+function hedgeState(w){
+  if(!hLegs||!/^parlay$/i.test(String(w.market||"").trim())) return null;
+  const legs=(hLegs[w.row]||[]).filter(l=>!l.book||bookKey(l.book)===bookKey(w.book)).sort((a,b)=>(a.n||0)-(b.n||0));
+  if(legs.length<2||legs.some(l=>/^loss$/i.test(l.result))) return null;
+  const left=legs.filter(l=>!l.result); if(left.length!==1) return null;
+  const leg=left[0]; if(!leg.market||(leg.market!=="Moneyline"&&leg.line==null&&leg.market!=="Prop")||leg.side==="draw") return null;
+  return {leg, legs, voided:legs.filter(l=>/^(push|void)$/i.test(l.result))};
+}
+// what the parlay pays: W = profit if it wins, C = cash lost if it loses, R = W + C back; a pushed or void leg comes out at its own price
+function hedgeParlay(w, st){
+  let dec=toDec(w.odds); (st.voided||[]).forEach(l=>{ if(l.price!=null&&Math.abs(l.price)>=100) dec/=toDec(l.price); });
+  const W=(w.stake||0)*(dec-1), C=cashStake(w), lp=st.leg.price!=null&&Math.abs(st.leg.price)>=100?toDec(st.leg.price):null;
+  return {W, C, R:W+C, dec, Wpush:lp?(w.stake||0)*(dec/lp-1):0};
+}
+const H_OPP={over:"under",under:"over",home:"away",away:"home"};
+function hedgeTeams(leg){ const [a,h]=String(leg.matchup).split(" @ ").map(s=>s.trim()); return {away:a||"", home:h||""}; }
+// your side's own number (Spurs -4.5) from the saved home line
+function hOwn(market, side, hl){ return market==="Spread"?(side==="home"?hl:-hl):hl; }
+function hSigned(x){ return (x>0?"+":"")+x; }
+// how a side reads at line t (its own number for a spread)
+function hedgeLabel(leg, side, t){
+  if(leg.market==="Total") return (side==="over"?"Over ":"Under ")+(t==null?"":t);
+  if(leg.market==="Spread"){ const tm=hedgeTeams(leg)[side]; return tm+(t==null?"":" "+hSigned(t)); }
+  if(leg.market==="Moneyline") return hedgeTeams(leg)[side]||leg.sel;
+  // a prop: swap Over and Under in the saved words
+  const s=side===leg.side?leg.sel:leg.sel.replace(/\b(Over|Under)\b/i,m=>/over/i.test(m)?"Under":"Over");
+  return t==null?s:s.replace(/\d+(\.\d+)?/,String(t));
+}
+// one leg against a final result k (total points, or the home team's margin); 1 win, 0 push, -1 loss
+function hedgeRes(market, side, hl, k){
+  if(market==="Total"){ if(Math.abs(k-hl)<1e-9) return 0; return (k>hl)===(side==="over")?1:-1; }
+  const v=k+hl; if(Math.abs(v)<1e-9) return 0; return (v>0)===(side==="home")?1:-1;
+}
+// Pinnacle_Lines rows for the leg's game and market, newest first
+function hedgePinRows(leg, rows){ return (rows||[]).filter(r=>String(r.event)===leg.event&&r.market===leg.market).sort((a,b)=>(parseLogged(b.updated)||0)-(parseLogged(a.updated)||0)); }
+// results spread out normally around Pinnacle's main line: mean mu, spread sd (spreads: home margin; totals: total points)
+function hedgeModel(leg, rows){
+  const sd=(EST_SD[leg.sport]||{})[leg.market]; if(!sd||!(leg.market==="Total"||leg.market==="Spread")) return null;
+  const r=hedgePinRows(leg,rows).find(x=>num(x.line)!=null); if(!r) return null;
+  const L0=num(r.line), f=r.fair; if(!(f>0&&f<1)) return null;
+  const mu=leg.market==="Total"?L0+sd*nInv(r.side==="over"?f:1-f):sd*nInv(r.side==="home"?f:1-f)-L0;
+  return {mu, sd, L0, updated:r.updated};
+}
+// o: {leg, hl (leg's saved line), hside, hhl (hedge's line in the saved way), d (hedge decimal), H (hedge stake), P (hedgeParlay), model, fair, fairH}
+// -> outcomes [{leg, hedge, p, ks}], probabilities when known
+function hedgeOutcomes(o){
+  const leg=o.leg, m=leg.market;
+  if(m==="Total"||m==="Spread"){
+    const lines=[o.hl,o.hhl], base=o.model?o.model.mu:(o.hl+o.hhl)/2, sd=o.model?o.model.sd:0;
+    const lo=Math.floor(Math.min(...lines,o.model?base-7*sd:Infinity))-3, hi=Math.ceil(Math.max(...lines,o.model?base+7*sd:-Infinity))+3, map={};
+    for(let k=lo;k<=hi;k++){
+      const a=hedgeRes(m,leg.side,o.hl,k), b=hedgeRes(m,o.hside,o.hhl,k), key=a+"|"+b;
+      const p=o.model?nCdf((k+0.5-base)/sd)-nCdf((k-0.5-base)/sd):null;
+      (map[key]=map[key]||{leg:a, hedge:b, p:o.model?0:null, ks:[]}); if(o.model) map[key].p+=p; map[key].ks.push(k); }
+    const out=Object.values(map); if(o.model){ const s=out.reduce((t,x)=>t+x.p,0); out.forEach(x=>x.p/=s); }
+    return out;
+  }
+  // moneyline or prop: the leg wins or the other side wins (soccer: a draw beats both)
+  const p=o.fair, q=o.fairH!=null?o.fairH:(p!=null?1-p:null), out=[{leg:1,hedge:-1,p,ks:[]},{leg:-1,hedge:1,p:q,ks:[]}];
+  if(p!=null&&q!=null&&p+q<0.995) out.push({leg:-1,hedge:-1,p:1-p-q,ks:[],draw:true});
+  return out;
+}
+function hedgeNet(x, P, d, H){ const a=x.leg===1?P.W:x.leg===-1?-P.C:P.Wpush, b=x.hedge===1?H*(d-1):x.hedge===-1?-H:0; return {ride:a, both:a+b}; }
+function hedgeCalc(o){
+  const P=o.P, d=o.d, Hfull=P.R/d, H=o.H!=null?o.H:Hfull, outs=hedgeOutcomes(o), known=outs.every(x=>x.p!=null);
+  const ev=f=>known?outs.reduce((t,x)=>t+x.p*f(x),0):null;
+  const evRide=ev(x=>hedgeNet(x,P,d,H).ride), evHedge=ev(x=>hedgeNet(x,P,d,H).both);
+  const main1=outs.find(x=>x.leg===1&&x.hedge===-1), main2=outs.find(x=>x.leg===-1&&x.hedge===1);
+  return {Hfull, H, lock:P.W-Hfull, ifLeg:P.W-H, ifHedge:-P.C+H*(d-1), outs, known, evRide, evHedge,
+    pLeg:known?outs.filter(x=>x.leg===1).reduce((t,x)=>t+x.p,0):o.fair,
+    extra:outs.filter(x=>x!==main1&&x!==main2&&(x.p==null||x.p>1e-6||x.ks.length)).map(x=>({...x, net:hedgeNet(x,P,d,H).both}))};
+}
+// "the total lands on 214" / "the Spurs win by 5" for the results k in a middle, gap or push
+function hedgeKsText(leg, ks){
+  if(!ks.length) return "";
+  if(leg.market==="Total") return "the total lands on "+(ks.length===1?ks[0]:ks.length===2?ks[0]+" or "+ks[1]:ks[0]+" to "+ks[ks.length-1]);
+  const tm=hedgeTeams(leg), mine=leg.side==="home"?tm.home:tm.away, sg=leg.side==="home"?1:-1, ms=ks.map(k=>k*sg).sort((a,b)=>a-b);
+  const one=v=>v>0?"win by "+v:v<0?"lose by "+(-v):"tie";
+  if(ms.length===1) return "the "+mine+" "+one(ms[0]);
+  if(ms.every(v=>v>0)) return "the "+mine+" win by "+ms[0]+" to "+ms[ms.length-1];
+  if(ms.every(v=>v<0)) return "the "+mine+" lose by "+(-ms[ms.length-1])+" to "+(-ms[0]);
+  return "the "+mine+" finish between "+one(ms[0])+" and "+one(ms[ms.length-1]);
+}
+function hedgePct(p){ return (Math.round(p*1000)/10).toFixed(1)+"%"; }
+function hMoney(n){ return (Math.abs(n)<0.005?"$":n<0?"-$":"+$")+Math.abs(n).toFixed(2); }
+// the other side's prices at your books from the last scan (Pinnacle_Lines; main lines only), best first
+function hedgeOffers(leg, rows){
+  if(leg.market==="Prop") return [];
+  const opp=H_OPP[leg.side]||(leg.market==="Moneyline"?(leg.side==="home"?"away":"home"):null), r=hedgePinRows(leg,rows).find(x=>x.side===opp); if(!r) return [];
+  const mine=BOOKS.filter(b=>bookKey(b)!=="hardrock").map(bookKey), out=[];
+  (r.books||[]).forEach((us,j)=>{ const bk=PB_LINE_BOOKS[j]; if(us==null||Math.abs(us)<100||!bk||!mine.includes(bookKey(bk))) return;
+    out.push({book:bk, us, dec:toDec(us), line:leg.market==="Moneyline"?null:hOwn(leg.market,opp,num(r.line)), updated:r.updated}); });
+  return out.sort((a,b)=>b.dec-a.dec).slice(0,3);
+}
+function hedgeFair(leg, side, hl, rows, model){
+  if(model){ const lim=estLimit(leg.sport,leg.market,model.L0,hl); if(!lim.sd) return null;
+    const z=leg.market==="Total"?(hl-model.mu)/model.sd:(-hl-model.mu)/model.sd; // P(over hl) = 1-Φ(z); P(home covers hl) = 1-Φ((-hl-mu)/sd)
+    const up=1-nCdf(z); return side==="over"||side==="home"?up:1-up; }
+  const r=hedgePinRows(leg,rows).find(x=>x.side===side&&(leg.market==="Moneyline"||sameLine(num(x.line),hl))); return r?r.fair:null;
+}
+function hedgeCard(w, st){
+  const leg=st.leg, P=hedgeParlay(w,st), f=el("form","log hedge"), key=w.row, opp=H_OPP[leg.side]||(leg.side==="home"?"away":"home");
+  const legOwn=leg.market==="Prop"?leg.line:hOwn(leg.market,leg.side,leg.line), legTxt=leg.market==="Prop"?leg.sel:hedgeLabel(leg,leg.side,legOwn);
+  const S=hedgeIn[key]=hedgeIn[key]||{}, offers=hedgeOffers(leg,boostPinRows), began=leg.startMs&&leg.startMs<=Date.now();
+  if(S.odds==null&&offers.length){ S.odds=String(offers[0].us); S.line=offers[0].line==null?"":String(offers[0].line); S.book=offers[0].book; }
+  if(S.line==null) S.line=leg.market==="Moneyline"?"":String(leg.market==="Spread"?-legOwn:legOwn);
+  if(S.pct==null) S.pct=100;
+  const head=el("div","full");
+  head.append(el("b",null,"Last leg: "+legTxt), el("div","mu",leg.matchup+(leg.startMs?" · "+azText(leg.startMs,true):"")+" · parlay pays "+usd(P.R)+" back ("+(w.bonus>0&&w.bonus>=(w.stake||0)?m2(w.stake||0)+" bonus bet":m2(w.stake||0)+(w.bonus>0?" with "+m2(w.bonus)+" bonus":""))+" at "+amer(w.odds)+")"));
+  f.append(head);
+  if(offers.length){ const ch=el("div","full chseg");   // Pinnacle_Lines Updated is UTC
+    ch.append(el("div","mu full","The other side at your books from the "+azText(Date.parse(String(offers[0].updated).replace(" ","T")+":00Z"))+" scan (check the book's price before you bet):"));
+    offers.forEach(x=>{ const b=el("button","chip",hedgeLabel(leg,opp,x.line)+" "+amer(x.us)+" "+x.book); b.type="button";
+      b.onclick=()=>{ S.odds=String(x.us); S.line=x.line==null?"":String(x.line); S.book=x.book; const li=f.querySelector("#h-line-"+key), oi=f.querySelector("#h-odds-"+key); if(li) li.value=S.line; if(oi) oi.value=S.odds; calc(); };
+      ch.append(b); });
+    f.append(ch); }
+  const lineL=leg.market==="Moneyline"?null:inp(leg.market==="Spread"?hedgeTeams(leg)[opp]+" line":leg.market==="Total"?(opp==="over"?"Over":"Under")+" line":"Other side's line",S.line,"decimal",leg.market==="Spread");
+  const oddsL=inp("Odds on "+hedgeLabel(leg,opp,null).trim()+(leg.market==="Moneyline"?"":" (American)"),S.odds||"","decimal",true);
+  if(lineL){ lineL.querySelector("input").id="h-line-"+key; f.append(lineL); } else oddsL.classList.add("full");
+  oddsL.querySelector("input").id="h-odds-"+key; f.append(oddsL);
+  const pctL=el("label","full"), pct=el("input"); pct.type="range"; pct.min="0"; pct.max="100"; pct.step="5"; pct.value=String(S.pct); pct.id="h-pct-"+key; pct.style.cssText="width:100%;accent-color:var(--gbtn)";
+  const pctT=el("span"); pctL.append(pctT, pct); f.append(pctL);
+  // no Pinnacle price for this leg (a prop, or a game not on Pinnacle_Lines): type Pinnacle's two prices to judge ride vs hedge
+  const model=hedgeModel(leg,boostPinRows), hasFair=model||hedgePinRows(leg,boostPinRows).some(x=>x.side===leg.side);
+  let pinA=null, pinB=null;
+  if(!hasFair){ pinA=inp("Pinnacle: "+legTxt+" (optional)",S.pinA||"","decimal",true); pinB=inp("Pinnacle: other side (optional)",S.pinB||"","decimal",true); f.append(pinA,pinB); }
+  const out=el("div","full hres"); f.append(out);
+  if(began) f.append(el("p","mu full","This game has started, so use the book's live price."));
+  if(st.voided.length) f.append(el("p","mu full",st.voided.length+(st.voided.length===1?" leg":" legs")+" pushed or voided, so the payout here takes "+(st.voided.length===1?"its":"their")+" price out. Books re-price boosted parlays their own way, so check the book's payout."));
+  const close=el("button","btn alt","Close"); close.type="button"; close.onclick=()=>{ hedgeForm=null; renderOpen(); };
+  const row=el("div","full row"); row.append(close); f.append(row);
+  f.onsubmit=ev=>ev.preventDefault();
+  function calc(){
+    S.odds=f.querySelector("#h-odds-"+key).value.trim(); if(lineL) S.line=f.querySelector("#h-line-"+key).value.trim(); S.pct=Number(pct.value);
+    if(pinA){ S.pinA=pinA.querySelector("input").value.trim(); S.pinB=pinB.querySelector("input").value.trim(); }
+    out.replaceChildren(); const a=num(S.odds);
+    if(a==null||Math.abs(a)<100){ pctT.textContent="How much to hedge"; out.append(el("p","mu","Enter the other side's odds"+(lineL?" and line":"")+" to see the hedge.")); return; }
+    let hhl=null, t=null;
+    if(lineL){ t=num(S.line); if(t==null){ out.append(el("p","mu","Enter the line too.")); return; } hhl=leg.market==="Spread"?(opp==="home"?t:-t):t; }
+    const d=toDec(a), Hfull=P.R/d, H=Math.round(Hfull*S.pct)/100;
+    let fair=null, fairH=null, src="";
+    if(leg.market==="Moneyline"||leg.market==="Prop"){
+      fair=hedgeFair(leg,leg.side,leg.line,boostPinRows,null); fairH=hedgeFair(leg,opp,leg.line,boostPinRows,null);
+      if(fair!=null) src="Pinnacle's no-vig price";
+      if(fair==null&&pinA){ const x=boostAmer(S.pinA), y=boostAmer(S.pinB); if(x!=null&&y!=null){ fair=boostShin([boostDec(x),boostDec(y)])[0]; fairH=1-fair; src="the Pinnacle prices you typed"; } }
+      if(leg.market==="Prop"&&t!=null&&!sameLine(t,leg.line)) fair=fairH=null;
+    }
+    let useModel=null;
+    if(model&&(leg.market==="Total"||leg.market==="Spread")){
+      const ok=estLimit(leg.sport,leg.market,model.L0,leg.line).sd&&estLimit(leg.sport,leg.market,model.L0,hhl).sd;
+      if(ok) useModel=model;
+    }
+    if(!useModel&&pinA&&(leg.market==="Total"||leg.market==="Spread")&&sameLine(hhl,leg.line)){ const x=boostAmer(S.pinA), y=boostAmer(S.pinB); if(x!=null&&y!=null){ fair=boostShin([boostDec(x),boostDec(y)])[0]; fairH=1-fair; src="the Pinnacle prices you typed"; } }
+    if(useModel){ src=sameLine(useModel.L0,leg.line)&&sameLine(useModel.L0,hhl)?"Pinnacle's no-vig price":"Pinnacle's "+(leg.market==="Total"?useModel.L0:hedgeLabel(leg,leg.side,hOwn(leg.market,leg.side,useModel.L0)))+" line, moved to your numbers"; }
+    const o={leg, hl:leg.market==="Prop"||leg.market==="Moneyline"?null:leg.line, hside:opp, hhl, d, H, P, model:useModel, fair, fairH};
+    // a spread or total without a usable model but with the same line on both bets: the simple two-way case
+    if(!useModel&&(leg.market==="Total"||leg.market==="Spread")&&sameLine(hhl,leg.line)){
+      if(fair==null){ fair=hedgeFair(leg,leg.side,leg.line,boostPinRows,null); if(fair!=null) src="Pinnacle's no-vig price"; } const p=fair;
+      o.leg={...leg, market:"Moneyline"}; o.fair=p; o.fairH=p!=null?1-p:null; }
+    const r=hedgeCalc(o), oppTxt=hedgeLabel(leg,opp,t)+" "+amer(a)+(S.book?" ("+S.book+")":"");
+    pctT.textContent="Hedge "+S.pct+"% of the full amount: "+usd(H);
+    const legWins=legTxt+" wins", hWins=hedgeLabel(leg,opp,null).trim()+" wins";
+    const lead=el("p",null); lead.style.margin="0 0 8px";
+    if(S.pct===100){ lead.append("Bet ",el("b",null,usd(r.Hfull))," on "+oppTxt+" to "+(r.extra.length?"make ":"lock in "),el("b",r.lock>=0?"pos":"neg",usd(r.lock))," "+(r.extra.length?"if either side wins.":"either way.")); }
+    else if(S.pct===0) lead.append("No hedge: you win "+usd(P.W)+" if "+legTxt+" wins and lose "+usd(P.C)+" if it loses.");
+    else lead.append("Bet ",el("b",null,usd(H))," on "+oppTxt+": "+hMoney(r.ifLeg)+" if "+legTxt+" wins, "+hMoney(r.ifHedge)+" if the other side wins.");
+    out.append(lead);
+    // ride vs hedge table
+    const tb=el("div","tbl"), tbl=el("table"), th=el("thead"), hr=el("tr"), body=el("tbody");
+    ["",legWins,hWins,"Average"].forEach(x=>hr.append(el("th",null,x))); th.append(hr);
+    const mk=(lbl,a1,a2,e)=>{ const tr=el("tr"); tr.append(el("td",null,lbl)); [a1,a2].forEach(v=>tr.append(el("td",v>0?"pos":v<0?"neg":null,hMoney(v)))); tr.append(el("td",null,e==null?"–":hMoney(e))); return tr; };
+    body.append(mk("Let it ride",P.W,-P.C,r.evRide)); if(S.pct>0) body.append(mk("Hedge "+usd(H),r.ifLeg,r.ifHedge,r.evHedge));
+    tbl.append(th,body); tb.append(tbl); out.append(tb);
+    r.extra.forEach(x=>{ const both=x.leg===1&&x.hedge===1, none=x.leg===-1&&x.hedge===-1, when=x.draw?"the game ends in a draw":hedgeKsText(leg,x.ks);
+      const what=both?"both bets win":none?"both bets lose":x.leg===0&&x.hedge===0?"both bets push":x.leg===0?"your leg pushes":"the hedge pushes";
+      const p=el("p",both?"mu":"wait"); p.style.margin="8px 0 0";
+      p.textContent=(both?"Middle: ":none?"Gap: ":"")+"if "+when+", "+what+" ("+hMoney(x.net)+(x.p!=null?", about "+hedgePct(x.p)+" likely":"")+").";
+      out.append(p); });
+    if(r.known&&r.evRide!=null){
+      const diff=r.evHedge-r.evRide, v=el("p",null); v.style.margin="10px 0 0";
+      if(S.pct===0) v.textContent="Riding is worth "+hMoney(r.evRide)+" on average.";
+      else if(Math.abs(diff)<0.5) v.textContent="Riding and hedging are worth about the same on average, so it comes down to whether you want the sure result.";
+      else if(diff<0) v.textContent="Letting it ride is worth about "+usd(-diff)+" more on average, because the hedge price is worse than Pinnacle's fair price. Hedging trades that for a steadier result.";
+      else v.textContent="Hedging is worth about "+usd(diff)+" more on average: the hedge price beats Pinnacle's fair price"+(r.extra.some(x=>x.leg===1&&x.hedge===1)?" and the middle helps":"")+".";
+      out.append(v, el("p","mu","Chance "+legTxt+" wins: about "+hedgePct(r.pLeg)+", from "+src+"."));
+    } else out.append(el("p","mu",leg.market==="Prop"||!hasFair?"Type Pinnacle's two prices above to see whether riding or hedging is worth more.":"Ride vs hedge can't be judged here: Pinnacle's line is too far from these numbers to estimate."));
+  }
+  [lineL,oddsL,pinA,pinB].filter(Boolean).forEach(l=>{ const i=l.querySelector("input"); i.addEventListener("input",calc); i.addEventListener("change",calc); });
+  pct.oninput=calc;
+  calc(); return f;
 }
 let payForm=null, cashForm=null, frame="today", dayOpen={}, hBook=store.get("hBook","all"), hRes=store.get("hRes","all"), hSport=store.get("hSport","all");
 // Cash out on an open bet (edit=false), or change the amount on one already cashed out (edit=true, from History)
