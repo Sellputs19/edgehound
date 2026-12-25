@@ -17,3 +17,4 @@ jobs:
       - run: node tests/smoke.js src/app.html
       - run: node tests/boosts.js src/app.html
       - run: node tests/hedge.js src/app.html
+      - run: python3 build.py && git diff --exit-code index.html   # index.html must be rebuilt from src/app.html
