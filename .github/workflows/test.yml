@@ -15,3 +15,5 @@ jobs:
           node-version: "20"
       - run: npm install --no-save jsdom@24
       - run: node tests/smoke.js src/app.html
+      - run: node tests/boosts.js src/app.html
+      - run: node tests/hedge.js src/app.html
