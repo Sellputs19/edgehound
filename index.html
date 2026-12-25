@@ -107,6 +107,7 @@ details[open]>summary::after{transform:rotate(45deg)}
 .clv{margin-top:4px}.clv b{font-size:16px}
 .when{font-weight:600;color:var(--ink);white-space:nowrap}.when.began{color:var(--mute)}
 .pos{color:var(--gdeep)}.neg{color:var(--neg)}
+.lg-won{color:var(--gdeep)}.lg-won::before{content:"\2713\00a0"}.lg-lost{color:var(--neg);text-decoration:line-through}.lg-push{color:var(--mute)}
 
 /* messages */
 .msg{margin:8px 0 12px;padding:12px 14px;border-radius:var(--r2);background:var(--pink);color:var(--pinkink);font-size:14px}
@@ -1712,10 +1713,11 @@ function renderOpen(){
 function openCard(w){
     const c=el("div","card"), top=el("div","top"), st=w.start, began=st&&serialToMs(st)<=Date.now();
     top.append(el("span","tag",w.sport+" · "+w.market), el("span",began?"when began":"when",st?(began?"Started ":"")+azText(serialToMs(st),true):String(w.date)+", no start time"));
-    c.append(top, el("div","sel",w.sel+(w.market!=="Moneyline"&&w.line!==""&&w.line!=="0"?" "+w.line:"")), el("div","mu",w.matchup||""));
+    const pl=parlayLegsOf(w);
+    c.append(top, (pl&&parlayTitle(w,pl))||el("div","sel",w.sel+(w.market!=="Moneyline"&&w.line!==""&&w.line!=="0"?" "+w.line:"")), el("div","mu",w.matchup||""));
     const pr=el("div","price"), a=el("span"); a.append(el("b",null,amer(w.odds))," "+w.book); pr.append(a, el("span",null,m2(w.stake||0)+(w.bonus>0?" ("+m2(w.bonus)+" bonus)":"")+" to win $"+payout(w.odds,w.stake).toFixed(2))); c.append(pr);
     const hs=hedgeState(w);
-    if(hs){ const l=hs.leg, own=l.market==="Prop"?l.line:hOwn(l.market,l.side,l.line); c.append(el("div","mu","1 leg left: "+(l.market==="Prop"?l.sel:hedgeLabel(l,l.side,own))+" · "+l.matchup)); }
+    if(pl){ const ln=parlayLegLine(w,pl,hs); if(ln) c.append(ln); }
     if(w.scanBook){ const cv=betClv(w,scanFor(w,picks)), cl=el("div","mu clv");
       if(cv.state==="ok"){ const v=el("b",cv.clv>0?"pos":cv.clv<0?"neg":null,(cv.clv>0?"+":"")+cv.clv.toFixed(2)+"%"); cl.append("CLV ",v," · close "+amer(decToAmer(1/cv.close))+" fair"); }
       else if(cv.state==="line") cl.textContent="CLV: your line differs from the scan's";
@@ -1757,6 +1759,42 @@ function hedgeState(w){
   const left=legs.filter(l=>!l.result); if(left.length!==1) return null;
   const leg=left[0]; if(!leg.market||(leg.market!=="Moneyline"&&leg.line==null&&leg.market!=="Prop")||leg.side==="draw") return null;
   return {leg, legs, voided:legs.filter(l=>/^(push|void)$/i.test(l.result))};
+}
+// ---- Leg status on every open parlay (Dec 25 2026, Kyle: "Could that be expanded to other parlays to tell how many games are left to be graded?
+// Maybe highlight graded games in the title green"). Legs and results come from Parlay_Legs (Q = leg result from the scan's parlay auto-grade), the
+// same read as the Hedge button. The title (the Wagers selection split at ", ", boost note left off) is matched to the legs by each leg's saved
+// selection, or by order when the counts agree; if neither works the title stays plain and only the count line shows. Parlays without saved legs
+// show nothing new. Won legs green with a check, a lost leg red and struck through, a push or void gray.
+function parlayLegsOf(w){
+  if(!hLegs||!/^parlay$/i.test(String(w.market||"").trim())) return null;
+  const legs=(hLegs[w.row]||[]).filter(l=>!l.book||bookKey(l.book)===bookKey(w.book)).sort((a,b)=>(a.n||0)-(b.n||0));
+  return legs.length?legs:null;
+}
+function legKind(l){ const r=String(l.result||"").trim().toLowerCase(); return !r?"left":r==="win"?"won":r==="loss"?"lost":"push"; }
+function parlayTitleMap(w, legs){
+  let s=String(w.sel||""), tail=""; const m=s.match(/\s*\([^()]*boost[^()]*\)\s*$/i); if(m){ tail=s.slice(m.index); s=s.slice(0,m.index); }
+  const parts=s.split(/,\s+/).filter(x=>x.trim()); if(parts.length!==legs.length) return null;
+  const low=x=>String(x||"").toLowerCase(), used=new Set();
+  const idx=parts.map(p=>{ const i=legs.findIndex((l,j)=>!used.has(j)&&l.sel&&low(p).includes(low(l.sel))); if(i>=0) used.add(i); return i; });
+  return {parts, idx:idx.every(i=>i>=0)?idx:parts.map((p,i)=>i), tail};
+}
+function parlayTitle(w, legs){
+  const t=parlayTitleMap(w,legs); if(!t||legs.every(l=>legKind(l)==="left")) return null;
+  const d=el("div","sel"); d.id="ptitle-"+w.row;
+  t.parts.forEach((p,i)=>{ if(i) d.append(", "); const k=legKind(legs[t.idx[i]]); d.append(k==="left"?p:el("span","lg-"+k,p)); });
+  if(t.tail) d.append(t.tail); return d;
+}
+function parlayLegLine(w, legs, hs){
+  const n=legs.length, by=k=>legs.filter(l=>legKind(l)===k), left=by("left"), won=by("won"), lost=by("lost"), push=by("push");
+  const t=parlayTitleMap(w,legs), name=l=>{ const i=t?t.idx.indexOf(legs.indexOf(l)):-1; return i>=0?t.parts[i]:l.sel; };
+  const pushTxt=push.length?push.length+(push.length===1?" leg":" legs")+" pushed or void (drops out of the parlay)":"";
+  let txt;
+  if(lost.length) txt="Lost leg: "+lost.map(name).join(", ")+". The next scan marks this parlay a loss.";
+  else if(!left.length) txt=push.length?"All legs graded: "+won.length+" won, "+pushTxt+". Settle this one by hand.":"All "+n+" legs won. The next scan marks this parlay a win.";
+  else if(left.length===1){ const l=hs?hs.leg:left[0], own=l.market==="Prop"?l.line:hOwn(l.market,l.side,l.line);
+    txt="1 leg left: "+(hs?(l.market==="Prop"?l.sel:hedgeLabel(l,l.side,own)):name(l))+" · "+l.matchup+(pushTxt?" · "+pushTxt:""); }
+  else txt=(left.length===n?n+" legs, none graded yet":left.length+" of "+n+" legs left · "+won.length+" won")+(pushTxt?" · "+pushTxt:"");
+  const e=el("div","mu"+(lost.length?" neg":"")); e.id="plegs-"+w.row; e.textContent=txt; return e;
 }
 // what the parlay pays: W = profit if it wins, C = cash lost if it loses, R = W + C back; a pushed or void leg comes out at its own price
 function hedgeParlay(w, st){
