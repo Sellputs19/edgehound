@@ -1278,6 +1278,7 @@ function applyData(d, fromPhone){
   if(d.limits) limits=parseLimits(d.limits);
   fresh={at:d.at||Date.now(), phone:!!fromPhone};
 }
+let loadRetry=0;
 async function load(force){
   loading=true; renderFresh();   // a "Saved" message stays up through the reload that follows it
   try{
@@ -1301,6 +1302,8 @@ async function load(force){
     flushQueue();
   }catch(e){
     loading=false; loadErr=errText(e);
+    // one quiet retry 20 s later before showing an error (Dec 26: a refresh that landed mid-scan came back short once); what loaded before stays up
+    if(fresh&&!isOffline(e)&&!loadRetry){ loadRetry=setTimeout(()=>{ load(force).finally(()=>{ loadRetry=0; }); },20000); renderFresh(); return; }
     if(fresh) status((isOffline(e)?"No signal right now.":loadErr)+" Showing what loaded "+agoText(fresh.at,Date.now())+"."+(isOffline(e)?(canQueue()?" Anything you save waits on this phone until you're back online.":" Saving needs a connection."):""));
     else status(loadErr);
     renderStats(); renderPicks(); renderQueue();

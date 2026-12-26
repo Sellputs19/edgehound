@@ -58,9 +58,14 @@
     }
     post(conn, "batch_get", { spreadsheetId: batch[0].input.spreadsheetId, ranges: batch.map(function (b) { return b.input.range; }) })
       .then(function (p) {
+        var got = Array.isArray(p && p.valueRanges) ? p.valueRanges : [];
         batch.forEach(function (b, i) {
-          var v = (p.valueRanges || [])[i];
-          if (!v) b.rej({ message: "the script didn't send back " + b.input.range + "." });
+          var v = got[i];
+          // a range missing from the answer (Dec 26: seen once while a scan was writing): ask for it on its own once, quietly
+          if (!v) post(conn, "get_values", b.input).then(function (q) {
+              if (q && Array.isArray(q.values)) b.res({ payload: q });
+              else b.rej({ message: "the script didn't send back " + b.input.range + "." }); },
+            function () { b.rej({ message: "the script didn't send back " + b.input.range + (p && typeof p === "object" ? " (it answered with " + (Object.keys(p).join(", ") || "nothing") + ")" : "") + "." }); });
           else if (v.error) b.rej({ message: v.error });
           else b.res({ payload: { values: v.values || [] } });
         });
