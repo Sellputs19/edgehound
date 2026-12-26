@@ -540,9 +540,13 @@ function frameRange(key, nowMs){
     default: return {from:today-2,to:today};
   }
 }
-// bets with a game day in [from,to] (game day when known, else bet date); newest first
-function betsIn(wagers, from, to){
-  return wagers.map(w=>({...w, hday: w.start?Math.floor(w.start):(w.day!=null?Math.floor(w.day):null)}))
+// bets with a game day in [from,to] (game day when known, else bet date); newest first.
+// A bet already graded (Win/Loss/Push/Cash out) whose game day is after today counts on today, so a parlay you mark lost
+// before its last game still shows (Dec 25, Kyle: lost parlays vanished from History); it moves to its game day once that comes.
+function betsIn(wagers, from, to, today){
+  return wagers.map(w=>{ let h=w.start?Math.floor(w.start):(w.day!=null?Math.floor(w.day):null);
+      if(today!=null&&h!=null&&h>today&&/^(win|loss|push|cash out)$/i.test(String(w.result||"").trim())) h=today;
+      return {...w, hday:h}; })
     .filter(w=>w.hday!=null&&w.hday>=from&&w.hday<=to)
     .sort((a,b)=>b.hday-a.hday||(b.start||0)-(a.start||0)||b.row-a.row);
 }
@@ -2059,14 +2063,14 @@ function renderHistory(){
   box.append(fl);
   const bName=(groups.find(g=>g.key===hBook)||{}).name;
   const fdesc=[hSport!=="all"?" in "+hSport:"", hBook!=="all"?" at "+bName:"", hRes!=="all"?" that "+({Win:"won",Loss:"lost",Push:"pushed"})[hRes]:""].join("");
-  const r=frameRange(frame,Date.now()), words=frameWords(frame,r), list=filterBets(betsIn(wagers,r.from,r.to),hBook,hRes,hSport);
+  const r=frameRange(frame,Date.now()), words=frameWords(frame,r), list=filterBets(betsIn(wagers,r.from,r.to,Math.floor(azSerial(Date.now()))),hBook,hRes,hSport);
   const done=list.filter(w=>w.result&&w.result!=="Pending"), pl=done.reduce((t,w)=>t+(w.profit||0),0);
   const cnt=x=>done.filter(w=>w.result===x).length, sum=el("div","big"), co=cnt("Cash Out");
   [[cnt("Win")+"-"+cnt("Loss")+(cnt("Push")?"-"+cnt("Push"):""),"Won-lost"+(co?", "+co+" cashed out":"")],[(pl<0?"-$":"$")+Math.abs(pl).toFixed(2),"Profit, settled"],[String(list.length-done.length),"Still open"]]
     .forEach(([v,l],i)=>{const d=el("div"); d.append(el("b",i===1?(pl>0?"pos":pl<0?"neg":null):null,v),el("small",null,l)); sum.append(d);});
   fitTiles(sum); box.append(sum);
   if(!list.length){ box.append(el("p","empty","No bets"+fdesc+" on Wagers for "+words+".")); return; }
-  box.append(el("p","mu",list.length+(list.length===1?" bet":" bets")+fdesc+" on Wagers for "+words+", by game day. Bets on games after today show up on their game day. On a win, tap Fix payout to enter the exact amount the book paid."));
+  box.append(el("p","mu",list.length+(list.length===1?" bet":" bets")+fdesc+" on Wagers for "+words+", by game day. Bets on games after today show up on their game day, or today once you grade them. On a win, tap Fix payout to enter the exact amount the book paid."));
   const today=Math.floor(azSerial(Date.now())), days=[...new Set(list.map(w=>w.hday))], short=frame==="today"||frame==="d3";
   days.forEach((d,i)=>{
     const g=list.filter(w=>w.hday===d), gd=g.filter(w=>w.result&&w.result!=="Pending"), gp=gd.reduce((t,w)=>t+(w.profit||0),0);

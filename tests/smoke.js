@@ -41,6 +41,8 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   console.log("PICKS:",cards.map(c=>c.slice(0,160)));
   { const fo=w.oddsFromPayout(40,"266.98",40); a.ok(Math.abs(fo-567.45)<0.001,"History Fix payout: 266.98 paid on $40 -> +567.45, got "+fo);   // Dec 25: payout box once took this name
     const fb=w.oddsFromPayout(20,"35",15); a.ok(Math.abs(fb-100)<0.001,"Fix payout with a $5 bonus part: 35 paid on $15 cash, $20 stake -> +100, got "+fb); }
+  { const td=Math.floor(w.azSerial(Date.now())), hb=w.betsIn([{row:1,start:td+1.5,result:"Loss"},{row:2,start:td+1.5,result:"Pending"},{row:3,start:td+0.5,result:"Win"}],td,td,td).map(x=>x.row);
+    a.ok(hb.join()==="1,3","History: a bet graded before its game day shows today, an open one doesn't, got "+hb.join()); }
   a.ok(cards.some(c=>/T1 home/.test(c)),"pick 1 shown");
   a.ok(cards.some(c=>/T2 home/.test(c)&&/BetRivers/.test(c)&&/under its 5% bar/.test(c)),"pick 2 at 2nd book");
   a.ok(!cards.some(c=>/T3 home/.test(c)),"NBA under 3% hidden");
