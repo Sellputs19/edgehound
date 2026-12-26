@@ -1927,7 +1927,10 @@ function hedgeCard(w, st){
   // the stake box sits under the slider; typing it sets the hedge to that exact amount (slider follows), moving the slider fills it in
   const stL=inp("Hedge amount you bet ($)",S.stake||"","decimal"); stL.querySelector("input").id="h-stake-"+key; stL.classList.add("full"); f.append(stL);
   const stI=stL.querySelector("input");
-  stI.addEventListener("input",()=>{ const v=stI.value.trim(); S.stakeTyped=v!==""; S.stake=v; const n=num(v); S.amt=S.stakeTyped&&n!=null&&n>=0?n:null; calc(); });
+  // empty or half-typed: leave the box alone and keep the numbers as they are; a valid amount applies at once; left empty, the slider fills it back in
+  stI.addEventListener("input",()=>{ const v=stI.value.trim(); S.stake=v; const n=num(v); if(v===""||n==null||n<0){ S.stakeTyped=true; return; } S.stakeTyped=true; S.amt=n; calc(); });
+  stI.addEventListener("focus",()=>{ try{ stI.select(); }catch(e){} });
+  stI.addEventListener("blur",()=>{ if(stI.value.trim()===""||num(stI.value)==null){ S.stakeTyped=false; S.amt=null; calc(); } });
   // no Pinnacle price for this leg (a prop, or a game not on Pinnacle_Lines): type Pinnacle's two prices to judge ride vs hedge
   const model=hedgeModel(leg,boostPinRows), hasFair=model||hedgePinRows(leg,boostPinRows).some(x=>x.side===leg.side);
   let pinA=null, pinB=null;

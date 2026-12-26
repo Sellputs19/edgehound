@@ -77,6 +77,11 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   a.ok(/Bet \$20\.00 on Over 215\.5 -110 \(DraftKings\): \+\$86\.00 if Under 214\.5 wins, -\$1\.82 if the other side wins/.test(t),"lead follows the typed amount");
   a.ok(/Hedge \$20\.00\+\$86\.00-\$1\.82/.test(t),"table row follows the typed amount");
   pc.value="50"; pc.dispatchEvent(new w.Event("input",{bubbles:true})); await sleep(50); a.strictEqual($("#h-stake-"+R0).value,"33.00","slider takes over again");
+  // clearing the box keeps it empty while typing (Dec 25: it snapped back); typing 10 then applies; left empty, the slider fills it on blur
+  const sb=$("#h-stake-"+R0); type(sb,""); await sleep(20); a.strictEqual(sb.value,"","box stays empty while typing");
+  a.ok(/Bet \$33\.00 on Over 215\.5/.test($("#open").textContent),"numbers stay put while empty");
+  type(sb,"1"); type(sb,"10"); await sleep(20); a.strictEqual(sb.value,"10"); a.ok(/Bet \$10\.00 on Over 215\.5/.test($("#open").textContent),"10 applies");
+  type(sb,""); sb.dispatchEvent(new w.Event("blur")); await sleep(20); a.strictEqual(sb.value,"9.90","empty on leaving: the slider's amount (15%) comes back ("+sb.value+")");
   // bonus bet spread leg: $25 bonus at +264 -> win 66, lose 0, R = 66; Knicks +4.5 -110 -> H = 34.57, lock 31.43
   click($("#hedge-"+(R0+3))); await sleep(400); t=$("#open").textContent;
   a.ok(/Last leg: San Antonio Spurs -4\.5/.test(t)); type($("#h-line-"+(R0+3)),"4.5"); type($("#h-odds-"+(R0+3)),"-110"); await sleep(50);
