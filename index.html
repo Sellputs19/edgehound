@@ -1645,7 +1645,8 @@ const val=l=>l.querySelector("input").value.trim();
 // some books show only what a bet pays, not the odds (Dec 25 2026, Kyle: "enter the total payout and the app will recalculate the odds"):
 // profit = total payout - the cash you put up (a bonus-bet part isn't paid back), or the To win figure as is; American odds = profit/stake x 100
 // when profit is at least the stake, else -100 x stake/profit
-function oddsFromPayout(pay, kind, stake, bonus){ if(!(pay>0)||!(stake>0)) return null; const b=bonus>0&&bonus<=stake?bonus:0;
+// own name: History "Fix payout" uses oddsFromPayout(stake, payout, cash); one name for both broke Fix payout
+function payoutBoxOdds(pay, kind, stake, bonus){ if(!(pay>0)||!(stake>0)) return null; const b=bonus>0&&bonus<=stake?bonus:0;
   const profit=kind==="win"?pay:pay-(stake-b); if(!(profit>0)) return null;
   const c=Math.round(profit*100), a=c>=stake*100?Math.round(c/stake):-Math.round(stake*10000/c);   // in cents, so $262.45 on $10 is +2525, not +2524
   return {odds:Math.abs(a)>=100?a:(a>0?100:-100), profit:c/100}; }
@@ -1655,7 +1656,7 @@ function payoutBox(oi, si, bi, onUse){
   const kl=el("label",null,"That payout is"), ks=el("select"); [["total","Total payout"],["win","To win only"]].forEach(([v,t])=>{ const o=el("option",null,t); o.value=v; ks.append(o); }); kl.append(ks);
   const note=el("p","mu full"); note.style.margin="0"; let mine=false;
   const go=()=>{ const p=num(pi.value); note.textContent=""; note.className="mu full"; if(p==null) return;
-    const st=num(si.value), b=bi?num(bi.value)||0:0, r=oddsFromPayout(p,ks.value,st,b);
+    const st=num(si.value), b=bi?num(bi.value)||0:0, r=payoutBoxOdds(p,ks.value,st,b);
     if(!r){ note.className="err full"; note.textContent=!(st>0)?"Enter your stake too, so the payout can be turned into odds.":ks.value==="total"?"That's not more than the "+(b>0?"cash part of your stake ("+m2(st-b)+")":"stake")+". If it's only the winnings, pick To win.":"Enter the winnings."; return; }
     if(onUse) onUse(); mine=true; oi.value=String(r.odds); oi.dispatchEvent(new Event("input",{bubbles:true})); mine=false;
     note.textContent="That's "+amer(r.odds)+" odds: "+m2(r.profit)+" profit on "+m2(st)+(b>0?" ("+m2(b)+" of it a bonus bet, which isn't paid back)":"")+"."; };
