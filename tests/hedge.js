@@ -70,6 +70,13 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   const pc=$("#h-pct-"+R0); pc.value="50"; pc.dispatchEvent(new w.Event("input",{bubbles:true})); await sleep(50);
   t=$("#open").textContent; a.ok(/Hedge 50% of the full amount/.test(t)&&/Bet \$\d+\.\d\d on Over 215\.5/.test(t),"partial");
   console.log("PARTIAL:",t.slice(t.indexOf("Hedge 50%"),t.indexOf("Hedge 50%")+500));
+  // typing the amount you bet moves the slider and every number (Dec 25): $20 of a $66.00 full hedge = 30%; +$86.00 if Under wins, -$1.82 if Over wins
+  a.strictEqual($("#h-stake-"+R0).value,"33.00","slider fills the amount");
+  type($("#h-stake-"+R0),"20"); await sleep(50); t=$("#open").textContent;
+  a.strictEqual(pc.value,"30","typed amount moves the slider"); a.ok(/Hedge \$20\.00: 30% of the full \$66\.00/.test(t),"amount label: "+t.slice(t.indexOf("Hedge $"),t.indexOf("Hedge $")+60));
+  a.ok(/Bet \$20\.00 on Over 215\.5 -110 \(DraftKings\): \+\$86\.00 if Under 214\.5 wins, -\$1\.82 if the other side wins/.test(t),"lead follows the typed amount");
+  a.ok(/Hedge \$20\.00\+\$86\.00-\$1\.82/.test(t),"table row follows the typed amount");
+  pc.value="50"; pc.dispatchEvent(new w.Event("input",{bubbles:true})); await sleep(50); a.strictEqual($("#h-stake-"+R0).value,"33.00","slider takes over again");
   // bonus bet spread leg: $25 bonus at +264 -> win 66, lose 0, R = 66; Knicks +4.5 -110 -> H = 34.57, lock 31.43
   click($("#hedge-"+(R0+3))); await sleep(400); t=$("#open").textContent;
   a.ok(/Last leg: San Antonio Spurs -4\.5/.test(t)); type($("#h-line-"+(R0+3)),"4.5"); type($("#h-odds-"+(R0+3)),"-110"); await sleep(50);

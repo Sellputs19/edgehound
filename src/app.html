@@ -132,6 +132,9 @@ th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);whit
 th:first-child,td:first-child{text-align:left;white-space:normal}
 th{font-size:12px;color:var(--mute);font-weight:600;background:var(--soft)}
 tr:last-child td{border-bottom:0}
+.hres th{white-space:normal;vertical-align:bottom}
+.hres th,.hres td{padding:8px 6px}
+.hres table{font-size:13px}
 tr.mine td{background:var(--tint);font-weight:600}
 
 /* edge timing grid */
@@ -1918,8 +1921,13 @@ function hedgeCard(w, st){
   const oddsL=inp("Odds on "+hedgeLabel(leg,opp,null).trim()+(leg.market==="Moneyline"?"":" (American)"),S.odds||"","decimal",true);
   if(lineL){ lineL.querySelector("input").id="h-line-"+key; f.append(lineL); } else oddsL.classList.add("full");
   oddsL.querySelector("input").id="h-odds-"+key; f.append(oddsL);
-  const pctL=el("label","full"), pct=el("input"); pct.type="range"; pct.min="0"; pct.max="100"; pct.step="5"; pct.value=String(S.pct); pct.id="h-pct-"+key; pct.style.cssText="width:100%;accent-color:var(--gbtn)";
+  const pctL=el("label","full"), pct=el("input"); pct.type="range"; pct.min="0"; pct.max="100"; pct.step="1"; pct.value=String(S.pct); pct.id="h-pct-"+key; pct.style.cssText="width:100%;accent-color:var(--gbtn)";
   const pctT=el("span"); pctL.append(pctT, pct); f.append(pctL);
+  // Dec 25 2026 (Kyle: "enter the amount I am actually betting and it will adjust the slider and the profits in all scenarios"):
+  // the stake box sits under the slider; typing it sets the hedge to that exact amount (slider follows), moving the slider fills it in
+  const stL=inp("Hedge amount you bet ($)",S.stake||"","decimal"); stL.querySelector("input").id="h-stake-"+key; stL.classList.add("full"); f.append(stL);
+  const stI=stL.querySelector("input");
+  stI.addEventListener("input",()=>{ const v=stI.value.trim(); S.stakeTyped=v!==""; S.stake=v; const n=num(v); S.amt=S.stakeTyped&&n!=null&&n>=0?n:null; calc(); });
   // no Pinnacle price for this leg (a prop, or a game not on Pinnacle_Lines): type Pinnacle's two prices to judge ride vs hedge
   const model=hedgeModel(leg,boostPinRows), hasFair=model||hedgePinRows(leg,boostPinRows).some(x=>x.side===leg.side);
   let pinA=null, pinB=null;
@@ -1932,10 +1940,8 @@ function hedgeCard(w, st){
   const books=BOOKS.filter(b=>bookKey(b)!=="hardrock"), bkL=el("label",null,"Book you bet it at"), bk=el("select"); bk.id="h-book-"+key;
   books.forEach(x=>{ const o=el("option",null,x); o.value=x; bk.append(o); }); if(S.book&&books.some(b=>bookKey(b)===bookKey(S.book))) bk.value=books.find(b=>bookKey(b)===bookKey(S.book)); bkL.append(bk);
   bk.onchange=()=>{ S.book=bk.value; calc(); };
-  const stL=inp("Stake you bet ($)",S.stake||"","decimal"); stL.querySelector("input").id="h-stake-"+key;
-  const stI=stL.querySelector("input"); stI.addEventListener("input",()=>{ S.stakeTyped=stI.value.trim()!==""; S.stake=stI.value.trim(); });
   const placeMsg=el("div","full"), place=el("button","btn","Placed it"); place.type="button"; place.id="h-place-"+key;
-  f.append(el("p","mu full","Bet the hedge? Check the odds, line and stake match your slip, then tap Placed it to log it on Wagers."), bkL, stL);
+  f.append(el("p","mu full","Bet the hedge? Check the odds, line and hedge amount match your slip, then tap Placed it to log it on Wagers."), bkL);
   let dupOk=false;
   place.onclick=async()=>{ if(busy) return; placeMsg.textContent="";
     const o=hedgeBetRow(leg,opp,f.querySelector("#h-odds-"+key).value,lineL?f.querySelector("#h-line-"+key).value:"",stI.value,bk.value);
@@ -1956,7 +1962,8 @@ function hedgeCard(w, st){
     if(a==null||Math.abs(a)<100){ pctT.textContent="How much to hedge"; out.append(el("p","mu","Enter the other side's odds"+(lineL?" and line":"")+" to see the hedge.")); return; }
     let hhl=null, t=null;
     if(lineL){ t=num(S.line); if(t==null){ out.append(el("p","mu","Enter the line too.")); return; } hhl=leg.market==="Spread"?(opp==="home"?t:-t):t; }
-    const d=toDec(a), Hfull=P.R/d, H=Math.round(Hfull*S.pct)/100;
+    const d=toDec(a), Hfull=P.R/d, amt=S.amt!=null?S.amt:null, H=amt!=null?Math.round(amt*100)/100:Math.round(Hfull*S.pct)/100;
+    if(amt!=null){ S.pct=Math.max(0,Math.min(100,Math.round(amt/Hfull*100))); pct.value=String(S.pct); }
     let fair=null, fairH=null, src="";
     if(leg.market==="Moneyline"||leg.market==="Prop"){
       fair=hedgeFair(leg,leg.side,leg.line,boostPinRows,null); fairH=hedgeFair(leg,opp,leg.line,boostPinRows,null);
@@ -1977,19 +1984,20 @@ function hedgeCard(w, st){
       if(fair==null){ fair=hedgeFair(leg,leg.side,leg.line,boostPinRows,null); if(fair!=null) src="Pinnacle's no-vig price"; } const p=fair;
       o.leg={...leg, market:"Moneyline"}; o.fair=p; o.fairH=p!=null?1-p:null; }
     const r=hedgeCalc(o), oppTxt=hedgeLabel(leg,opp,t)+" "+amer(a)+(S.book?" ("+S.book+")":"");
-    pctT.textContent="Hedge "+S.pct+"% of the full amount: "+usd(H);
+    const pctOf=Hfull>0?Math.round(H/Hfull*100):0;
+    pctT.textContent=amt!=null?"Hedge "+usd(H)+": "+pctOf+"% of the full "+usd(Hfull)+(pctOf>100?" (more than the full hedge)":""):"Hedge "+S.pct+"% of the full amount: "+usd(H);
     if(!S.stakeTyped){ const si=f.querySelector("#h-stake-"+key); if(si){ si.value=H>0?H.toFixed(2):""; S.stake=si.value; } }
     const legWins=legTxt+" wins", hWins=hedgeLabel(leg,opp,null).trim()+" wins";
     const lead=el("p",null); lead.style.margin="0 0 8px";
-    if(S.pct===100){ lead.append("Bet ",el("b",null,usd(r.Hfull))," on "+oppTxt+" to "+(r.extra.length?"make ":"lock in "),el("b",r.lock>=0?"pos":"neg",usd(r.lock))," "+(r.extra.length?"if either side wins.":"either way.")); }
-    else if(S.pct===0) lead.append("No hedge: you win "+usd(P.W)+" if "+legTxt+" wins and lose "+usd(P.C)+" if it loses.");
+    if(amt==null&&S.pct===100){ lead.append("Bet ",el("b",null,usd(r.Hfull))," on "+oppTxt+" to "+(r.extra.length?"make ":"lock in "),el("b",r.lock>=0?"pos":"neg",usd(r.lock))," "+(r.extra.length?"if either side wins.":"either way.")); }
+    else if(!(H>0)) lead.append("No hedge: you win "+usd(P.W)+" if "+legTxt+" wins and lose "+usd(P.C)+" if it loses.");
     else lead.append("Bet ",el("b",null,usd(H))," on "+oppTxt+": "+hMoney(r.ifLeg)+" if "+legTxt+" wins, "+hMoney(r.ifHedge)+" if the other side wins.");
     out.append(lead);
     // ride vs hedge table
     const tb=el("div","tbl"), tbl=el("table"), th=el("thead"), hr=el("tr"), body=el("tbody");
     ["",legWins,hWins,"Average"].forEach(x=>hr.append(el("th",null,x))); th.append(hr);
     const mk=(lbl,a1,a2,e)=>{ const tr=el("tr"); tr.append(el("td",null,lbl)); [a1,a2].forEach(v=>tr.append(el("td",v>0?"pos":v<0?"neg":null,hMoney(v)))); tr.append(el("td",null,e==null?"–":hMoney(e))); return tr; };
-    body.append(mk("Let it ride",P.W,-P.C,r.evRide)); if(S.pct>0) body.append(mk("Hedge "+usd(H),r.ifLeg,r.ifHedge,r.evHedge));
+    body.append(mk("Let it ride",P.W,-P.C,r.evRide)); if(H>0) body.append(mk("Hedge "+usd(H),r.ifLeg,r.ifHedge,r.evHedge));
     tbl.append(th,body); tb.append(tbl); out.append(tb);
     r.extra.forEach(x=>{ const both=x.leg===1&&x.hedge===1, none=x.leg===-1&&x.hedge===-1, when=x.draw?"the game ends in a draw":hedgeKsText(leg,x.ks);
       const what=both?"both bets win":none?"both bets lose":x.leg===0&&x.hedge===0?"both bets push":x.leg===0?"your leg pushes":"the hedge pushes";
@@ -1998,7 +2006,7 @@ function hedgeCard(w, st){
       out.append(p); });
     if(r.known&&r.evRide!=null){
       const diff=r.evHedge-r.evRide, v=el("p",null); v.style.margin="10px 0 0";
-      if(S.pct===0) v.textContent="Riding is worth "+hMoney(r.evRide)+" on average.";
+      if(!(H>0)) v.textContent="Riding is worth "+hMoney(r.evRide)+" on average.";
       else if(Math.abs(diff)<0.5) v.textContent="Riding and hedging are worth about the same on average, so it comes down to whether you want the sure result.";
       else if(diff<0) v.textContent="Letting it ride is worth about "+usd(-diff)+" more on average, because the hedge price is worse than Pinnacle's fair price. Hedging trades that for a steadier result.";
       else v.textContent="Hedging is worth about "+usd(diff)+" more on average: the hedge price beats Pinnacle's fair price"+(r.extra.some(x=>x.leg===1&&x.hedge===1)?" and the middle helps":"")+".";
@@ -2006,7 +2014,7 @@ function hedgeCard(w, st){
     } else out.append(el("p","mu",leg.market==="Prop"||!hasFair?"Type Pinnacle's two prices above to see whether riding or hedging is worth more.":"Ride vs hedge can't be judged here: Pinnacle's line is too far from these numbers to estimate."));
   }
   [lineL,oddsL,pinA,pinB].filter(Boolean).forEach(l=>{ const i=l.querySelector("input"); i.addEventListener("input",calc); i.addEventListener("change",calc); });
-  pct.oninput=calc;
+  pct.oninput=()=>{ S.amt=null; S.stakeTyped=false; calc(); };   // the slider takes over from a typed amount
   calc(); return f;
 }
 let payForm=null, cashForm=null, frame="today", dayOpen={}, hBook=store.get("hBook","all"), hRes=store.get("hRes","all"), hSport=store.get("hSport","all");
