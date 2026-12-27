@@ -15,7 +15,7 @@ const sheet=Object.assign({},fx,{
  "Edge_Life!A2:J3000":[["e1|Moneyline||home","ncaab","A1 @ B1","T1 home",lg(t0),lg(last),2,2,"Present","",120,120,iso(st)],
                        ["e5|Spread|-2.5|home","ncaab","A5 @ B5","T5",lg(t0),lg(t0),2,1,"Gone",lg(last),-108,-108,iso(st)]],
  "Book_Limits!A2:I1000":[[46356,"Bally Bet","NCAAB","Moneyline",145,50,10,14.5,"first day limited"]],
- "Parlay_Boosts!A2:Y200":[["2026-12-24 08:00","FanDuel","30","2","","","","25",lg(now+36*3600e3),"","Open","","","","","","","","Parlay","Both"],
+ "Parlay_Boosts!A2:Z200":[["2026-12-24 08:00","FanDuel","30","2","","","","25",lg(now+36*3600e3),"","Open","","","","","","","","Parlay","Both"],
    ["2026-12-24 09:00","FanDuel","25","1","1","","","",lg(now+80*3600e3),"NFL","Open","","","","","","","","Single","Game lines","g2","G2 @ H2"]],
  "Upcoming_Games!A2:D3000":[["ncaaf",iso(now+50*3600e3),"Iowa @ Notre Dame","u1"],["nfl",iso(now+60*3600e3),"Bears @ Lions","u2"]],
  "Props_Lines!A2:Q3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
@@ -82,7 +82,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     const L=[0,1,2,3,4,5,6,7].map(i=>({event:"x"+i,market:"Moneyline",sel:"S"+i,book:"Caesars",us:100,dec:2,fair:0.5,startMs:now+5*3600e3,sport:"nfl",prop:false}));
     const eb2=w.pbBest(eb,L,now), fl=w.pbBest({...eb,step:null},L,now);
     a.ok(eb2.legs.length===8&&eb2.boostPct===35&&Math.abs(eb2.pay-(1+(256-1)*1.35))<1e-9,"escalator picks the best leg count at its boost: "+eb2.legs.length+" legs "+eb2.boostPct+"%");
-    a.ok(fl.legs.length===6&&fl.boostPct===10,"flat 10% boost stops at 6 legs: "+fl.legs.length+" legs"); }
+    a.ok(fl.legs.length===8&&fl.boostPct===10,"flat 10% boost tries up to 8 legs too (Dec 27): "+fl.legs.length+" legs"); }
   { // no repeats (Dec 26 2026): copies of one boost get different parlays, sharing at most 1 leg at 3 legs; open bets at any book are avoided
     const L=[0,1,2,3,4,5,6,7].map(i=>({event:"y"+i,market:"Moneyline",sel:"Team"+"ABCDEFGH"[i],matchup:"Away"+"ABCDEFGH"[i]+" @ Home"+"ABCDEFGH"[i],book:"Fanatics",us:100+i,dec:2+i/100,fair:0.5,startMs:now+5*3600e3,sport:"nfl",prop:false}));
     const cp=r=>({row:r,kind:"parlay",boost:20,nmin:3,nmax:3,book:"Fanatics",bets:"both",sports:"",games:[],expMs:now+9e6});
@@ -139,13 +139,15 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   a.ok(/FanDuel · 30% parlay boost/.test(pv),"boost card");
   a.ok(/• Joe X \(Blazers\) Over 20\.5 Points -110/.test(pv),"prop player's team from SGP_Games");
   a.ok(/Log this bet/.test(pv),"best found");
-  click([...$("#pbview").querySelectorAll("button")].find(b=>/Log this bet/.test(b.textContent))); await sleep(50);
-  const f=$("#pbview form");
+  { const pc=[...$("#pbview").querySelectorAll(".card")].find(c=>/30% parlay boost/.test(c.textContent));   // dollars-first order puts the profit boost on top now
+    click([...pc.querySelectorAll("button")].find(b=>/Log this bet/.test(b.textContent))); await sleep(50); }
+  const f=[...$("#pbview").querySelectorAll(".card")].find(c=>/30% parlay boost/.test(c.textContent)).querySelector("form");
   { // the odds he got reprice EV and the bet (Dec 24 2026)
     const [oi,si]=[...f.querySelectorAll("input")], o0=oi.value, s0=si.value, liveTxt=()=>[...f.querySelectorAll("p")].map(p=>p.textContent).find(t=>/^At [+-]\d+: EV/.test(t))||"";
     console.log("BOOST LOG FORM:",o0,s0,"|",liveTxt());
+    await sleep(100); a.ok(/Prices checked just now|EV now/.test(f.textContent),"log form rechecks today's prices");
     a.ok(/^At \+\d+: EV \+\d+\.\d% · bet \$\d+\.$/.test(liveTxt()),"live EV at the suggested odds");
-    type(oi,String(Math.round(Number(o0)*0.6))); await sleep(10); console.log("LOWER:",liveTxt(),"stake",si.value);
+    type(oi,String(Math.max(100,Math.round(Number(o0)*0.6)))); await sleep(10); console.log("LOWER:",liveTxt(),"stake",si.value);
     a.ok(/under your 3% bar|isn't worth betting|EV \+/.test(liveTxt()),"live EV follows typed odds");
     type(si,"12"); type(oi,o0); await sleep(10);
     a.ok(si.value==="12","stake he typed is kept");
@@ -175,7 +177,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   click([...$("#pbview").querySelectorAll("button")].find(b=>/Add a boost/.test(b.textContent))); await sleep(50);
   const af=[...$("#pbview").querySelectorAll("form")].pop(); const ai=[...af.querySelectorAll("input")]; type(ai[0],"25"); 
   af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
-  const nw=writes.filter(x=>/^Parlay_Boosts!A3:X3$/.test(x.range)).pop(); console.log("NEW BOOST:",JSON.stringify(nw&&nw.values)); a.ok(nw,"boost added");
+  const nw=writes.filter(x=>/^Parlay_Boosts!A3:Z3$/.test(x.range)).pop(); console.log("NEW BOOST:",JSON.stringify(nw&&nw.values)); a.ok(nw,"boost added");
   a.ok(nw.values[0][20]===""&&nw.values[0][21]==="","no game = any game");
   a.ok(nw.values[0][9]==="","no sport tapped = any sport");
   { // sport chips (Dec 26 2026): All, then Soccer off = every sport but soccer, saved as words the scan reads
@@ -185,7 +187,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     click(spc("All")); await sleep(10); click(spc("Soccer")); await sleep(10);
     a.ok(/Only NFL, NCAAF, NBA, NCAAB, NHL, AHL, Euroleague\./.test(sf.textContent),"sport chips note");
     const n0=writes.length; sf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
-    const sw=writes.slice(n0).filter(x=>/^Parlay_Boosts!A\d+:X\d+$/.test(x.range)).pop(); console.log("SPORT BOOST:",JSON.stringify(sw&&sw.values));
+    const sw=writes.slice(n0).filter(x=>/^Parlay_Boosts!A\d+:Z\d+$/.test(x.range)).pop(); console.log("SPORT BOOST:",JSON.stringify(sw&&sw.values));
     a.ok(sw&&sw.values[0][9]==="NFL, NCAAF, NBA, NCAAB, NHL, AHL, Euroleague","all but soccer saved");
     a.ok(w.pbSportFits(["nfl","ncaaf","nba","ncaab","nhl","ahl","euroleague"],"euroleague")&&!w.pbSportFits(["nfl","ncaaf","nba","ncaab","nhl","ahl","euroleague"],"epl"),"those words fit Euroleague, not EPL"); }
   { // Edit a saved boost (Dec 26 2026): same form filled in; Save changes rewrites B:J, L and S:X of that row only
@@ -197,7 +199,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok([...ef.querySelectorAll(".chseg .chip")].some(c=>/^G2 @ H2/.test(c.textContent)),"picked game kept");
     type(pin,"35"); const n0=writes.length; ef.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
     const ws=writes.slice(n0).map(x=>x.range); console.log("EDIT WRITES:",JSON.stringify(writes.slice(n0)));
-    a.ok(ws.includes("Parlay_Boosts!B3:J3")&&ws.includes("Parlay_Boosts!L3")&&ws.includes("Parlay_Boosts!S3:X3")&&!ws.some(r=>/!A\d|!K\d|!M\d/.test(r)),"edit writes only the settings: "+ws.join(","));
+    a.ok(ws.includes("Parlay_Boosts!B3:J3")&&ws.includes("Parlay_Boosts!L3")&&ws.includes("Parlay_Boosts!S3:X3")&&ws.includes("Parlay_Boosts!Z3")&&!ws.some(r=>/!A\d|!K\d|!M\d/.test(r)),"edit writes only the settings: "+ws.join(","));
     const bj=writes.slice(n0).find(x=>x.range==="Parlay_Boosts!B3:J3"); a.ok(bj.values[0][1]===35&&bj.values[0][0]==="FanDuel","new boost % saved");
     const sx=writes.slice(n0).find(x=>x.range==="Parlay_Boosts!S3:X3"); a.ok(sx.values[0][0]==="Single"&&sx.values[0][2]==="g2","kind and game kept"); }
   { // game-specific boost (Dec 24 2026): the card prices only its game; the form picks a game with taps and fills the expiry
@@ -219,12 +221,19 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(/same game parlays can't be priced/.test(gf.textContent),"parlay on one game refused");
     const ks=gf.querySelector("#pb-kind"); ks.value="single"; ks.dispatchEvent(new w.Event("change"));
     gf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
-    const gw=writes.filter(x=>/^Parlay_Boosts!A3:X3$/.test(x.range)).pop(); console.log("GAME ROW:",JSON.stringify(gw.values));
+    const gw=writes.filter(x=>/^Parlay_Boosts!A3:Z3$/.test(x.range)).pop(); console.log("GAME ROW:",JSON.stringify(gw.values));
     a.ok(gw.values[0][20]==="u1"&&gw.values[0][21]==="Iowa @ Notre Dame"&&gw.values[0][18]==="Single","game saved on U:V");
   }
   // bonus card
   a.ok(/Best use of a bonus bet/.test($("#pbview").textContent)); a.ok(!/Book shows/.test($("#pbview").textContent),"no note text in books");
   // timing missed card
+  { // Dec 27 2026 boost upgrades: max winnings cap, shaky fair prices, recheck on Log this bet, Stats by book and type
+    const L2=[0,1,2].map(i=>({event:"m"+i,market:"Moneyline",sel:"T"+i,matchup:"A"+i+" @ H"+i,book:"FanDuel",us:150,dec:2.5,fair:0.45,startMs:now+3*3600e3,sport:"nba",prop:false}));
+    const r0=w.pbScore({boost:50,nmin:3,nmax:3,maxBet:100},L2), r1=w.pbScore({boost:50,nmin:3,nmax:3,maxBet:100,maxWin:5},L2);
+    a.ok(r0&&r1&&r1.capped&&r1.pay<r0.pay&&!r0.capped,"max extra winnings caps the boost: "+(r0&&r0.pay.toFixed(2))+" vs "+(r1&&r1.pay.toFixed(2)));
+    a.ok(w.pbShaky({sport:"ncaab",startMs:now+3600e3}).length===1&&w.pbShaky({sport:"nba",startMs:now+20*3600e3}).length===1&&!w.pbShaky({sport:"nba",startMs:now+3600e3}).length,"shaky fair prices flagged");
+    click($("#t-stats")); await sleep(100); click($("#st-sec-boost")); await sleep(300);
+    const sb=($("#statsview")||$("#stats")||d.body).textContent; a.ok(!/Boosted bets by book/.test(sb)||/Boosted bets by boost type/.test(sb),"stats boost tables"); }
   click($("#t-stats")); await sleep(100); click($("#st-sec-timing")); await sleep(600);
   console.log("TIMING:", $("#timing").textContent.slice(-420)); a.ok(/Picks you bet vs missed/.test($("#timing").textContent),"missed card");
   // error log
