@@ -2331,7 +2331,8 @@ function hiddenBook(name, nowMs){ const k=bookKey(name), d=azDay(nowMs); return 
 function cashRows(d, nowMs){
   const bal={}, gap={}; (d.books||[]).forEach(b=>{ bal[bookKey(b.book)]=num(b.bal); if(num(b.gap)!=null) gap[bookKey(b.book)]=num(b.gap); });
   const rows=[], t={cash:0,target:0,move:0}, mv=n=>(n>0?"+":"")+usd(n);
-  (d.moves||[]).forEach(m=>{ if(hiddenBook(m.book,nowMs)&&!((bal[bookKey(m.book)]??num(m.cash))>0)) return;
+  // a hidden book still shows when the Dashboard gives it a target: theScore keeps the $300 boost floor (Dec 27, Kyle: fund it for boosts)
+  (d.moves||[]).forEach(m=>{ if(hiddenBook(m.book,nowMs)&&!((bal[bookKey(m.book)]??num(m.cash))>0)&&!(num(m.target)>0)) return;
     const k=bookKey(m.book), cash=bal[k]!=null?bal[k]:num(m.cash), target=num(m.target)||0, open=num(m.open)||0;
     const move=cash!=null?Math.round((target-cash-open)*100)/100:num(m.move);
     t.cash+=cash||0; t.target+=target; t.move+=move||0;
@@ -2702,7 +2703,7 @@ function statsMoney(box, m){
   else box.append(el("p","sub","Your Dashboard's cash per book table has no rows yet, so there's no transfer plan."));
   if(dash.moves.length){ const now=Date.now(), rows=cashRows(dash,now);
     box.append(el("h2",null,"Cash per book"));
-    box.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. Hard Rock"+(hiddenBook("theScore Bet",now)?" and theScore are":" is")+" off, so they show only while they still hold cash. Total counts the books shown."));
+    box.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. The boost books (FanDuel, DraftKings and theScore) keep at least the boost floor for boosts. Hard Rock"+(hiddenBook("theScore Bet",now)?" and theScore get":" gets")+" no picks, so they show only while they hold cash or have a target. Total counts the books shown."));
     const hasGap=rows.some(r=>r.gap);   // Gap = what the book's own app says (typed on the Settings tab) minus what the tracker expects
     if(hasGap) box.append(el("p","sub","Gap is what you typed on the Settings tab as each book's real balance, minus what your tracker expects. Anything but $0 means a bet, bonus or transfer is missing or typed wrong."));
     box.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]].concat(hasGap?[["Gap","gap",1]]:[]),r=>r.total)); }
