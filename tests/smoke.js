@@ -136,6 +136,17 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
   const nw=writes.filter(x=>/^Parlay_Boosts!A3:X3$/.test(x.range)).pop(); console.log("NEW BOOST:",JSON.stringify(nw&&nw.values)); a.ok(nw,"boost added");
   a.ok(nw.values[0][20]===""&&nw.values[0][21]==="","no game = any game");
+  a.ok(nw.values[0][9]==="","no sport tapped = any sport");
+  { // sport chips (Dec 26 2026): All, then Soccer off = every sport but soccer, saved as words the scan reads
+    click([...$("#pbview").querySelectorAll("button")].find(b=>/Add a boost/.test(b.textContent))); await sleep(50);
+    const sf=[...$("#pbview").querySelectorAll("form")].pop(); type([...sf.querySelectorAll("input")][0],"10");
+    const spc=t=>[...sf.querySelectorAll(".chseg .chip")].filter(c=>c.textContent===t).pop();
+    click(spc("All")); await sleep(10); click(spc("Soccer")); await sleep(10);
+    a.ok(/Only NFL, NCAAF, NBA, NCAAB, NHL, AHL, Euroleague\./.test(sf.textContent),"sport chips note");
+    const n0=writes.length; sf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
+    const sw=writes.slice(n0).filter(x=>/^Parlay_Boosts!A\d+:X\d+$/.test(x.range)).pop(); console.log("SPORT BOOST:",JSON.stringify(sw&&sw.values));
+    a.ok(sw&&sw.values[0][9]==="NFL, NCAAF, NBA, NCAAB, NHL, AHL, Euroleague","all but soccer saved");
+    a.ok(w.pbSportFits(["nfl","ncaaf","nba","ncaab","nhl","ahl","euroleague"],"euroleague")&&!w.pbSportFits(["nfl","ncaaf","nba","ncaab","nhl","ahl","euroleague"],"epl"),"those words fit Euroleague, not EPL"); }
   { // game-specific boost (Dec 24 2026): the card prices only its game; the form picks a game with taps and fills the expiry
     const gc=[...$("#pbview").querySelectorAll(".card")].find(c=>/25% profit boost/.test(c.textContent)&&/only G2 @ H2/.test(c.textContent));
     console.log("GAME BOOST:",gc&&gc.textContent.slice(0,240)); a.ok(gc,"game boost card");
