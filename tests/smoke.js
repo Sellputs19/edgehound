@@ -21,7 +21,7 @@ const sheet=Object.assign({},fx,{
  "Props_Lines!A2:Q3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
  "Pinnacle_Lines!A2:X1500":[1,2,3,4].map(i=>[lg(now-5*60e3),"nba","x","G"+i+" @ H"+i,"Moneyline","H"+i,"-110","0.51","-105","FanDuel","2.0","g"+i,"home","",iso(st+i*3600e3),-105,-110,"","","","","","",""]),
  "SGP_Games!A2:A5000":[["old"],["e9"]], "SGP_Games!A3:F3":[["e9","A9 @ B9","","B9 Hawks","A9 Trail Blazers","{\"joe x\":\"A\"}"]],
- "Sharp_Scan!A2:X3000":null, "Calc!F2:O401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]], "Parlay_Boosts!A1:A200":[["Added"],["x"]], "Parlay_Boosts!B3:B3":[["FanDuel"]], "Book_Limits!A1:A1000":[["Date"],["x"]]
+ "Sharp_Scan!A2:X3000":null, "Calc!F2:Q401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]], "Parlay_Boosts!A1:A200":[["Added"],["x"]], "Parlay_Boosts!B3:B3":[["FanDuel"]], "Book_Limits!A1:A1000":[["Date"],["x"]]
 });
 sheet["Sharp_Scan!A2:X3000"]=sheet["Sharp_Scan!A2:X250"].map((r,i)=>{ const x=r.slice(); x[12]=i%2?1.5:-0.5; x[19]=i===0?"TRUE":"FALSE"; return x; });
 const writes=[];
@@ -232,6 +232,16 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   // bonus card
   a.ok(/Best use of a bonus bet/.test($("#pbview").textContent)); a.ok(!/Book shows/.test($("#pbview").textContent),"no note text in books");
   // timing missed card
+  { // CLV, EV when bet and Circa on placed bets (Dec 27 2026)
+    const cr=w.parseCircaRows([["e1|Total|51.5|under","2026-12-27 20:00","nfl","Tennessee Titans @ Las Vegas Raiders","Under 51.5","BetMGM","102","0.5","0.505","2","0.52","5"],
+      ["e2|Moneyline||away","2026-12-27 20:00","ahl","A @ B","A","Bally Bet","-110","0.53"]]);
+    const t1=w.betEdgeLine({market:"Total",matchup:"Tennessee Titans @ Las Vegas Raiders",sel:"Under",line:"51.5",odds:102,clv:3.1,closeFair:0.51,evBet:null},true,cr).textContent;
+    a.ok(/CLV \+3\.10%/.test(t1)&&/close -104 fair/.test(t1)&&/Circa agreed \+2\.01%/.test(t1)&&/CLV vs Circa \+5\.04%/.test(t1),"open bet shows CLV and Circa: "+t1);
+    const t2=w.betEdgeLine({market:"Moneyline",matchup:"A @ B",sel:"A",line:"",odds:-110,clv:null},true,cr).textContent;
+    a.ok(t2==="CLV pending","no Circa price and no close yet: "+t2);
+    a.ok(w.betEdgeLine({market:"Parlay",matchup:"x",sel:"y",odds:500,clv:null},false,cr)===null,"settled bet with no data shows nothing");
+    const t3=w.betEdgeLine({market:"Parlay",matchup:"x",sel:"y",odds:500,clv:-2.5,closeFair:0.1,evBet:8.2},false,cr).textContent;
+    a.ok(t3==="CLV -2.50% · EV when bet +8.20%","parlay CLV and EV, no close price: "+t3); }
   { // Dec 27 2026 boost upgrades: max winnings cap, shaky fair prices, recheck on Log this bet, Stats by book and type
     const L2=[0,1,2].map(i=>({event:"m"+i,market:"Moneyline",sel:"T"+i,matchup:"A"+i+" @ H"+i,book:"FanDuel",us:150,dec:2.5,fair:0.45,startMs:now+3*3600e3,sport:"nba",prop:false}));
     const r0=w.pbScore({boost:50,nmin:3,nmax:3,maxBet:100},L2), r1=w.pbScore({boost:50,nmin:3,nmax:3,maxBet:100,maxWin:5},L2);

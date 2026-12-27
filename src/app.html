@@ -421,6 +421,16 @@ function wagersMerge(prev, plan, part){
   return prev.wagers.slice(0,i).concat(part);
 }
 function lastWagerRow(rows){ let last=1; (rows||[]).forEach((r,i)=>{ if(r&&String(r[0]||"").trim()!=="") last=i+2; }); return last; }
+// Circa for a bet on Open bets and History (Dec 27 2026, Kyle: "Can the clv and the circa line be carried over to open bets and bets in history"):
+// the Circa_Check row for the same game, market and pick (matchup + selection + line), newest first. K = Circa close fair, L = CLV vs Circa.
+let circaRows=[];
+function parseCircaRows(values){ const out=[]; (values||[]).forEach(r=>{ const k=String(r&&r[0]||"").split("|"); if(k.length!==4) return;
+    out.push({market:k[1], sport:String(r[2]||"").toLowerCase(), matchup:String(r[3]||""), sel:String(r[4]||""), fair:num(r[8]), close:num(r[10]), loggedMs:parseLogged(r[1])}); });
+  return out.reverse(); }
+function circaForBet(w, rows){ rows=rows||circaRows; if(!rows.length) return null; const n=x=>String(x||"").trim().toLowerCase(), mk=String(w.market||"").trim();
+  if(!/^(moneyline|spread|total)$/i.test(mk)) return null;
+  const ln=num(w.line);
+  return rows.find(c=>c.market===mk&&n(c.matchup)===n(w.matchup)&&n(cleanSel(c.sel,mk))===n(w.sel)&&(mk==="Moneyline"||(ln!=null&&num((c.sel.match(/[+-]?\d+(\.\d+)?$/)||[])[0])===ln)))||null; }
 function parseCirca(values){ // Circa_Check!A2:J rows (the app reads the newest 400 from Calc!F2:O401, a mirror of Circa_Check): Key, Logged, Sport, Matchup, Selection, Book, Price, Pinnacle fair, Circa fair, Edge vs Circa (%)
   const out={};
   (values||[]).forEach(r=>{
@@ -495,7 +505,7 @@ function parseWagers(values, firstRow){ // rows of A:AF starting at firstRow (AC
   (values||[]).forEach((r,i)=>{ if(!r||!String(r[0]||"").trim()) return;
     const y=r[24];
     out.push({row:firstRow+i, date:r[0], model:r[1], book:r[2], sport:r[3], matchup:r[4], sel:r[5], market:r[6], line:r[7], odds:num(r[8]), stake:num(r[9]),
-      stakeType:r[10]||"", bonus:bonusOf(num(r[9]),r[10],r[25]), result:r[11]||"", profit:num(r[12]), settled:String(r[15]).toUpperCase()==="TRUE", cashOut:num(r[26]), clv:num(r[28]), evBet:num(r[30]), boost:num(r[31]), scanBook:r[20]||"", scanLine:r[21]==null?"":r[21], start:startSerial(y,r[0]), day:dateSerial(r[0])}); });
+      stakeType:r[10]||"", bonus:bonusOf(num(r[9]),r[10],r[25]), result:r[11]||"", profit:num(r[12]), settled:String(r[15]).toUpperCase()==="TRUE", cashOut:num(r[26]), closeFair:num(r[27]), clv:num(r[28]), evBet:num(r[30]), boost:num(r[31]), scanBook:r[20]||"", scanLine:r[21]==null?"":r[21], start:startSerial(y,r[0]), day:dateSerial(r[0])}); });
   return out;
 }
 
@@ -1282,7 +1292,7 @@ function applyData(d, fromPhone){
   if(d.sched){ sched=parseSchedule(d.sched); schedErr=""; } else schedErr=er.sched||schedErr;
   if(d.cf){ cf=parseCashflow(d.cf,2); cfErr=""; } else cfErr=er.cf||cfErr;
   if(d.bonus){ bonusCr=parseBonusCredits(d.bonus,2); bonusErr=""; } else { bonusErr=er.bonus||bonusErr; }
-  if(d.circa) circa=parseCirca(d.circa);
+  if(d.circa){ circa=parseCirca(d.circa); circaRows=parseCircaRows(d.circa); }
   if(d.settings) applySettings(parseSettings(d.settings));
   if(d.life) live=parseLive(d.life);
   if(d.limits) limits=parseLimits(d.limits);
@@ -1295,7 +1305,7 @@ async function load(force){
     const t0=Date.now(), plan=wagersPlan(lastSnap,t0,force===true);
     const opt=r=>get(r).then(v=>({v}),e=>({e}));
     // asked for together, so EdgeHound sends them to your script as one request
-    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Calc!F2:O401"), stP=opt("Settings!A3:N40"), elP=opt("Edge_Life!A2:J3000"), blP=opt("Book_Limits!A2:I1000");
+    const dP=opt("Dashboard!A1:L45"), eP=opt("Edge!A1:H60"), skP=opt("Skips!A2:N1000"), schP=opt("Schedule!A1:C30"), cfP=opt(CF_TAB+"!A2:D"+CF_MAX_ROW), bnP=opt(BONUS_TAB+"!A2:E"+BONUS_MAX), ccP=opt("Calc!F2:Q401"), stP=opt("Settings!A3:N40"), elP=opt("Edge_Life!A2:J3000"), blP=opt("Book_Limits!A2:I1000");
     const [scan,wPart]=await Promise.all([get("Sharp_Scan!A2:X250"),get(`Wagers!A${plan.start}:AF5000`)]);
     let wv=wagersMerge(lastSnap,plan,wPart), full=plan.full;
     if(wv==null){ wv=await get("Wagers!A2:AF5000"); full=true; }   // rows moved higher up: read it all
@@ -1724,6 +1734,19 @@ function renderOpen(){
     });
   } else shown.forEach(w=>box.append(openCard(w)));
 }
+// CLV, EV when bet and Circa on a placed bet (Open bets and History), from what Wagers and Circa_Check already hold; nothing shown where there's no data
+function betEdgeLine(w, open, rows){
+  const parts=[], pc=x=>{ const v=Math.round(x*100)/100; return el("b",v>0?"pos":v<0?"neg":null,(v>0?"+":"")+v.toFixed(2)+"%"); };
+  let clv=w.clv, close=w.closeFair;
+  if(clv==null&&w.scanBook){ const cv=betClv(w,scanFor(w,picks)); if(cv.state==="ok"){ clv=cv.clv; close=cv.close; } }
+  if(clv!=null) parts.push(["CLV ",pc(clv),close>0&&close<1&&!/^(parlay|prop)$/i.test(String(w.market||"").trim())?" (close "+amer(decToAmer(1/close))+" fair)":""]);
+  else if(open) parts.push(["CLV pending"]);
+  if(w.evBet!=null) parts.push(["EV when bet ",pc(w.evBet)]);
+  const c=circaForBet(w,rows), lb=c&&CC_BETFAIR.includes(c.sport)?"Betfair":"Circa";
+  if(c&&c.fair>0&&w.odds){ const ev=(c.fair*toDec(w.odds)-1)*100; parts.push([lb+(ev>0?" agreed ":" disagreed "),pc(ev)]); }
+  if(c&&c.close>0&&w.odds) parts.push(["CLV vs "+lb+" ",pc((c.close*toDec(w.odds)-1)*100)]);
+  if(!parts.length) return null;
+  const d=el("div","mu clv"); parts.forEach((p,i)=>{ if(i) d.append(" · "); d.append(...p); }); return d; }
 function openCard(w){
     const c=el("div","card"), top=el("div","top"), st=w.start, began=st&&serialToMs(st)<=Date.now();
     top.append(el("span","tag",w.sport+" · "+w.market), el("span",began?"when began":"when",st?(began?"Started ":"")+azText(serialToMs(st),true):String(w.date)+", no start time"));
@@ -1732,12 +1755,7 @@ function openCard(w){
     const pr=el("div","price"), a=el("span"); a.append(el("b",null,amer(w.odds))," "+w.book); pr.append(a, el("span",null,m2(w.stake||0)+(w.bonus>0?" ("+m2(w.bonus)+" bonus)":"")+" to win $"+payout(w.odds,w.stake).toFixed(2))); c.append(pr);
     const hs=hedgeState(w);
     if(pl){ const ln=parlayLegLine(w,pl,hs); if(ln) c.append(ln); }
-    if(w.scanBook){ const cv=betClv(w,scanFor(w,picks)), cl=el("div","mu clv");
-      if(cv.state==="ok"){ const v=el("b",cv.clv>0?"pos":cv.clv<0?"neg":null,(cv.clv>0?"+":"")+cv.clv.toFixed(2)+"%"); cl.append("CLV ",v," · close "+amer(decToAmer(1/cv.close))+" fair"); }
-      else if(cv.state==="line") cl.textContent="CLV: your line differs from the scan's";
-      else if(cv.state==="wait") cl.textContent=began?"CLV: no closing line on the scan yet":"CLV shows about 2 hours before start";
-      else cl.textContent="CLV: this pick isn't on the scan right now";
-      c.append(cl); }
+    { const el2=betEdgeLine(w,true); if(el2) c.append(el2); }
     const row=el("div","row"), msg=el("div"), qw=qFor(queue,"settle",w.row)[0];
     [["Win","btn"],["Loss","btn pink"],["Push","btn alt"]].forEach(([res,cls])=>{const b=el("button",cls,res); b.onclick=()=>settle(w,res,msg,row); b.disabled=!!qw; row.append(b);});
     const co=el("button","btn alt","Cash out"); co.onclick=()=>{cashForm=cashForm===w.row?null:w.row; hedgeForm=null; renderOpen();}; co.disabled=!!qw; row.append(co);
@@ -2125,6 +2143,7 @@ function histCard(w){
   else if(res==="Cash Out") pr.append(el("span",null,m2(w.stake||0)+bn+" cashed out for "+(w.cashOut!=null?"$"+w.cashOut.toFixed(2):"an amount not on Wagers")+", "+((w.profit||0)<0?"lost $":"won $")+Math.abs(w.profit||0).toFixed(2)));
   else pr.append(el("span",null,m2(w.stake||0)+bn+" to win $"+payout(w.odds,w.stake).toFixed(2)));
   c.append(pr);
+  { const el2=betEdgeLine(w,res==="Pending"); if(el2) c.append(el2); }
   if(HIST_DONE.includes(res)){   // settled: Fix payout (win) or Change amount (cash out), and Change result on all of them
     const row=el("div","row");
     if(res==="Win"){ const b=el("button","btn alt","Fix payout"); b.onclick=()=>{payForm=payForm===w.row?null:w.row; cashForm=resForm=null; renderHistory();}; row.append(b); }
