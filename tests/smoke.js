@@ -21,7 +21,7 @@ const sheet=Object.assign({},fx,{
  "Props_Lines!A2:Q3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
  "Pinnacle_Lines!A2:X1500":[1,2,3,4].map(i=>[lg(now-5*60e3),"nba","x","G"+i+" @ H"+i,"Moneyline","H"+i,"-110","0.51","-105","FanDuel","2.0","g"+i,"home","",iso(st+i*3600e3),-105,-110,"","","","","","",""]),
  "SGP_Games!A2:A5000":[["old"],["e9"]], "SGP_Games!A3:F3":[["e9","A9 @ B9","","B9 Hawks","A9 Trail Blazers","{\"joe x\":\"A\"}"]],
- "Sharp_Scan!A2:X3000":null, "Calc!F2:O401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]], "Parlay_Boosts!A1:A200":[["Added"],["x"]], "Book_Limits!A1:A1000":[["Date"],["x"]]
+ "Sharp_Scan!A2:X3000":null, "Calc!F2:O401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]], "Parlay_Boosts!A1:A200":[["Added"],["x"]], "Parlay_Boosts!B3:B3":[["FanDuel"]], "Book_Limits!A1:A1000":[["Date"],["x"]]
 });
 sheet["Sharp_Scan!A2:X3000"]=sheet["Sharp_Scan!A2:X250"].map((r,i)=>{ const x=r.slice(); x[12]=i%2?1.5:-0.5; x[19]=i===0?"TRUE":"FALSE"; return x; });
 const writes=[];
@@ -158,6 +158,18 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     const sw=writes.slice(n0).filter(x=>/^Parlay_Boosts!A\d+:X\d+$/.test(x.range)).pop(); console.log("SPORT BOOST:",JSON.stringify(sw&&sw.values));
     a.ok(sw&&sw.values[0][9]==="NFL, NCAAF, NBA, NCAAB, NHL, AHL, Euroleague","all but soccer saved");
     a.ok(w.pbSportFits(["nfl","ncaaf","nba","ncaab","nhl","ahl","euroleague"],"euroleague")&&!w.pbSportFits(["nfl","ncaaf","nba","ncaab","nhl","ahl","euroleague"],"epl"),"those words fit Euroleague, not EPL"); }
+  { // Edit a saved boost (Dec 26 2026): same form filled in; Save changes rewrites B:J, L and S:X of that row only
+    const card=[...$("#pbview").querySelectorAll(".card")].find(c=>/25% profit boost/.test(c.textContent)&&/only G2 @ H2/.test(c.textContent)&&[...c.querySelectorAll("button")].some(b=>b.textContent==="Edit"));
+    a.ok(card,"Edit button on a boost card"); click([...card.querySelectorAll("button")].find(b=>b.textContent==="Edit")); await sleep(40);
+    const ef=[...$("#pbview").querySelectorAll("form")].find(f=>/Save changes/.test(f.textContent)); a.ok(ef,"edit form open");
+    const ins=[...ef.querySelectorAll("input")], pin=ins.find(i=>i.closest("label")&&/^Boost \(%\)/.test(i.closest("label").textContent));
+    a.ok(pin&&pin.value==="25","boost % filled in ("+(pin&&pin.value)+")");
+    a.ok([...ef.querySelectorAll(".chseg .chip")].some(c=>/^G2 @ H2/.test(c.textContent)),"picked game kept");
+    type(pin,"35"); const n0=writes.length; ef.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
+    const ws=writes.slice(n0).map(x=>x.range); console.log("EDIT WRITES:",JSON.stringify(writes.slice(n0)));
+    a.ok(ws.includes("Parlay_Boosts!B3:J3")&&ws.includes("Parlay_Boosts!L3")&&ws.includes("Parlay_Boosts!S3:X3")&&!ws.some(r=>/!A\d|!K\d|!M\d/.test(r)),"edit writes only the settings: "+ws.join(","));
+    const bj=writes.slice(n0).find(x=>x.range==="Parlay_Boosts!B3:J3"); a.ok(bj.values[0][1]===35&&bj.values[0][0]==="FanDuel","new boost % saved");
+    const sx=writes.slice(n0).find(x=>x.range==="Parlay_Boosts!S3:X3"); a.ok(sx.values[0][0]==="Single"&&sx.values[0][2]==="g2","kind and game kept"); }
   { // game-specific boost (Dec 24 2026): the card prices only its game; the form picks a game with taps and fills the expiry
     const gc=[...$("#pbview").querySelectorAll(".card")].find(c=>/25% profit boost/.test(c.textContent)&&/only G2 @ H2/.test(c.textContent));
     console.log("GAME BOOST:",gc&&gc.textContent.slice(0,240)); a.ok(gc,"game boost card");
