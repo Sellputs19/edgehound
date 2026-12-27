@@ -69,6 +69,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   { // swap one leg (Dec 26 2026): tap a leg on a boost bet card, Find new leg keeps the others and replaces only that one; the card keeps the swap
     const card=()=>bp().find(c=>/30% parlay boost/.test(c.textContent)), legsOf=c=>[...c.querySelectorAll(".pbleg")].map(x=>x.textContent);
     const before=legsOf(card()); a.ok(before.length>=2,"tappable legs on the boost card: "+before.length);
+    { const eds=before.map(t=>Number((t.match(/edge ([+-]?\d+\.\d)%/)||[])[1])); a.ok(eds.every(x=>isFinite(x))&&eds.every((x,i)=>!i||x<=eds[i-1]),"legs show their edge, best first: "+eds.join(",")); }
     click(card().querySelectorAll(".pbleg")[0]); await sleep(20);
     const go=[...card().querySelectorAll("button")].find(b=>/^Find new leg/.test(b.textContent)); a.ok(go,"Find new leg button after a tap");
     click(go); await sleep(40); const after=legsOf(card()); console.log("SWAP:",JSON.stringify(before),"->",JSON.stringify(after), card().querySelector(".mu:last-child")&&card().textContent.slice(-120));

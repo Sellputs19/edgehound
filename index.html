@@ -3099,7 +3099,12 @@ function pbAssign(boosts, legs, now, useSkips, ws, legsBy, escRows){ const openS
   walk(0,0);
   const chosen=[]; opts.forEach((o,i)=>{ const x=bestPick&&bestPick[i]; if(x){ out.set(o.b.row,x.r); chosen.push(new Set(x.keys)); } });
   opts.forEach((o,i)=>{ if(!(bestPick&&bestPick[i])) out.set(o.b.row,pbBest(o.b,legs,now,useSkips?pbSkipSet(o.b):null,base.concat(chosen))); });
+  out.forEach((v,k)=>out.set(k,pbSorted(v)));
   return out; }
+// a leg's edge vs Pinnacle's no-vig price; a bet's legs are shown best edge first (Dec 27 2026, Kyle: "can it order them so that the leg with the
+// most ev is displayed first and the lowest last?")
+function pbLegEv(x){ return x.fair*x.dec-1; }
+function pbSorted(r){ return r&&r.legs?Object.assign({},r,{legs:r.legs.slice().sort((a,b)=>pbLegEv(b)-pbLegEv(a))}):r; }
 // one boost's price for a set of legs (null when the parlay is under the boost's minimum total odds)
 function pbScore(b, ls){ const tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null, pf=ls.reduce((t,x)=>t*x.fair,1), pd=ls.reduce((t,x)=>t*x.dec,1); if(tot&&pd<tot) return null;
   const bp=pbEsc(b)?pbBoostAt(b,ls.length):(b.boost||0), pay=1+(pd-1)*(1+bp/100), ev=pf*pay-1; return {score:ev, ev, pd, pay, pf, boostPct:bp}; }
@@ -3263,14 +3268,14 @@ function pbPicksSection(box, only){
 // the legs of a boost bet, each one tappable; with legs tapped, Find new legs swaps just those
 function pbLegList(b, best, redraw){
   const key=pbSkipKey(b), w=el("div"), multi=best.legs.length>1, tap=pbTaps[key]||(pbTaps[key]=new Set());
-  best.legs.forEach((g,i)=>{ const d=el("div","pbleg",(multi?"• ":"")+pbLegText(g)+(g.prop?"":" ("+g.matchup+")")); d.setAttribute("role","button"); d.tabIndex=0;
+  best.legs.forEach((g,i)=>{ const d=el("div","pbleg",(multi?"• ":"")+pbLegText(g)+(g.prop?"":" ("+g.matchup+")")+" · edge "+edgeTxt(pbLegEv(g)*100)); d.setAttribute("role","button"); d.tabIndex=0;
     d.setAttribute("aria-pressed",String(tap.has(i))); d.title="Tap to swap this leg";
     d.onclick=()=>{ if(tap.has(i)) tap.delete(i); else tap.add(i); redraw(); }; w.append(d); });
   if(tap.size){ const r=el("div","row"), go=el("button","btn alt","Find new "+(tap.size===1?"leg":tap.size+" legs")), cl=el("button","btn alt","Clear"), m=el("div","mu");
     go.type=cl.type="button"; cl.onclick=()=>{ tap.clear(); redraw(); };
     go.onclick=()=>{ const now=Date.now(), legs=pbAllLegs(), others=(pbRows||[]).filter(o=>o.row!==b.row&&pbIsOpen(o,now)), plan=pbAssign(others,legs,now,true);
       const avoid=pbOpenLegSets(); if(!pbEsc(b)) others.forEach(o=>{ const v=plan.get(o.row); if(v&&!pbEsc(o)&&v.ev*100>=BARS.parlayMin) avoid.push(new Set(v.legs.map(pbLegKey))); });
-      const nb=pbSwapFind(b,legs,now,best,tap,avoid);
+      const nb=pbSorted(pbSwapFind(b,legs,now,best,tap,avoid));
       if(!nb){ m.textContent="No other leg fits this boost right now without repeating one of your bets."; return; }
       pbNoLegs[key]=[...new Set((pbNoLegs[key]||[]).concat(best.legs.filter((x,j)=>tap.has(j)).map(pbLegKey)))]; store.set("pbNoLegs",pbNoLegs);
       pbPins[key]=nb.legs.map(pbLegId); store.set("pbPins",pbPins); tap.clear();
