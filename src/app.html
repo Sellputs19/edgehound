@@ -3006,7 +3006,7 @@ function parsePB(values){
   return (values||[]).map((r,i)=>{ r=r||[]; const c=k=>r[k]==null?"":String(r[k]).trim();
     return {row:i+2, book:c(1), boost:num(c(2)), nmin:num(c(3)), nmax:num(c(4)), mlo:num(c(5)), mtot:num(c(6)), maxBet:num(c(7)), expires:c(8), expMs:pbTime(c(8)), sports:c(9),
       status:c(10), note:c(11), checked:c(12), bestNow:c(13), bestEv:num(c(14)), kind:/^single/i.test(c(18))?"single":"parlay", bets:c(19).toLowerCase()||"both",
-      games:c(20).split("|").map(x=>x.trim()).filter(Boolean), gameNames:c(21), step:num(c(22).replace("%","")), cap:num(c(23).replace("%",""))}; }).filter(b=>b.book);
+      games:c(20).split("|").map(x=>x.trim()).filter(Boolean), gameNames:c(21), step:num(c(22).replace("%","")), cap:num(c(23).replace("%","")), wrow:num(c(24))}; }).filter(b=>b.book);
 }
 function pbIsOpen(b, nowMs){ return (!b.status||/^open$/i.test(b.status))&&!(b.expMs&&b.expMs<=nowMs); }
 function pbGameLegs(rows){ const out=[]; (rows||[]).forEach(r=>{ if(!r.event||!(r.fair>0&&r.fair<1)) return; (r.books||[]).forEach((us,j)=>{ if(us==null||Math.abs(us)<100) return;
@@ -3046,11 +3046,15 @@ function pbKN(t){ return String(t||"").normalize("NFKD").replace(/[^\x00-\x7f]/g
 function pbKeyOf(matchup, market, sel, side, player){ const g=pbKN(matchup);
   return PB_GAME_MKTS.includes(market)?[g,market,pbKN(String(sel||"").replace(/(^|\s)[+-]?\d+(\.\d+)?(?=\s|$)/g," ").replace(/\bML\b/gi," "))].join("|"):[g,market,String(side||"").toLowerCase(),pbKN(player)].join("|"); }
 function pbLegKey(x){ return pbKeyOf(x.matchup,x.market,x.prop?"":x.sel,x.side,x.prop?x.player:""); }
-function pbOpenLegSets(ws, legsBy){ const open=(ws||wagers||[]).filter(w=>w.result==="Pending"||!w.result), out=[], HL=legsBy||hLegs;
-  open.forEach(w=>{ const ls=HL&&HL[w.row];
+// Wagers rows of bets placed from an escalator boost (Parlay_Boosts Y, written when the bet is logged); flat boosts may reuse their legs
+// (Dec 26 2026, Kyle: "will flat parlays still be able to use a game if it was part of an escalator? I would think it should")
+function pbEscRows(rows){ return new Set((rows||pbRows||[]).filter(b=>pbEsc(b)&&b.wrow>0).map(b=>b.wrow)); }
+function pbOpenLegSets(ws, legsBy, escRows){ const open=(ws||wagers||[]).filter(w=>w.result==="Pending"||!w.result), out=[], HL=legsBy||hLegs, er=escRows||pbEscRows();
+  open.forEach(w=>{ const ls=HL&&HL[w.row]; let s=null;
     if(ls&&ls.some(l=>/^loss$/i.test(l.result))) return;   // a parlay with a lost leg is already dead, so its other legs are free to use again (Kyle, Dec 26)
-    if(ls&&ls.length) out.push(new Set(ls.map(l=>pbKeyOf(l.matchup,l.market,l.sel,l.side,l.sel))));
-    else if(PB_GAME_MKTS.includes(String(w.market||"").trim())) out.push(new Set([pbKeyOf(w.matchup,String(w.market).trim(),w.sel,"","")])); });
+    if(ls&&ls.length) s=new Set(ls.map(l=>pbKeyOf(l.matchup,l.market,l.sel,l.side,l.sel)));
+    else if(PB_GAME_MKTS.includes(String(w.market||"").trim())) s=new Set([pbKeyOf(w.matchup,String(w.market).trim(),w.sel,"","")]);
+    if(s){ s.esc=er.has(w.row); out.push(s); } });
   return out; }
 // Dec 26 2026, Kyle: "No shared legs": no leg of a suggestion may be in an open bet (at any book) or in another boost's pick
 function pbOverlapOk(keys, avoid){ return avoid.every(set=>!keys.some(x=>set.has(x))); }
@@ -3059,7 +3063,7 @@ function pbOverlapOk(keys, avoid){ return avoid.every(set=>!keys.some(x=>set.has
 function pbExactOk(keys, avoid){ return !avoid.some(set=>set.size===keys.length&&keys.every(x=>set.has(x))); }
 function pbLegsOk(b, keys, avoid){ return !avoid||!avoid.length||(pbEsc(b)?pbExactOk(keys,avoid):pbOverlapOk(keys,avoid)); }
 // each open boost's suggestion, soonest expiry first, each one kept apart from your open bets and the picks before it
-function pbAssign(boosts, legs, now, useSkips, ws, legsBy){ const openSets=pbOpenLegSets(ws,legsBy), avoid=openSets.slice(), out=new Map();
+function pbAssign(boosts, legs, now, useSkips, ws, legsBy, escRows){ const openSets=pbOpenLegSets(ws,legsBy,escRows), avoid=openSets.filter(x=>!x.esc), out=new Map();
   boosts.slice().sort((x,y)=>(x.expMs||Infinity)-(y.expMs||Infinity)||x.row-y.row).forEach(b=>{
     const esc=pbEsc(b), best=pbPinned(b,legs,now)||pbBest(b,legs,now,useSkips?pbSkipSet(b):null,esc?openSets:avoid); out.set(b.row,best);
     if(best&&!esc&&best.ev*100>=BARS.parlayMin) avoid.push(new Set(best.legs.map(pbLegKey))); });
@@ -3092,7 +3096,7 @@ function pbStake(ev, pay, cap){ if(!(ev>0)||!(pay>1)) return null; const lim=Mat
 function pbAllLegs(){ return pbGameLegs(boostPinRows).concat(pbProps||[]); }
 async function pbLoad(force){
   if(pbBusy||!mcp||(!force&&pbRows&&Date.now()-pbAt<3*60e3)) return; pbBusy=true; pbErr=""; renderPB();
-  try{ const [rows,props,games]=await Promise.all([get(PB_TAB+"!A2:X200"),get("Props_Lines!A2:Q3000").catch(()=>[]),get("Upcoming_Games!A2:D3000").catch(()=>[])]);
+  try{ const [rows,props,games]=await Promise.all([get(PB_TAB+"!A2:Y200"),get("Props_Lines!A2:Q3000").catch(()=>[]),get("Upcoming_Games!A2:D3000").catch(()=>[])]);
     pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbGames=pbGamesParse(games); pbAt=Date.now(); }
   catch(e){ pbErr=errText(e); }
   pbBusy=false; if(pbErr){ renderPB(); pbPicksRefresh(); return; }
@@ -3233,7 +3237,7 @@ function pbLegList(b, best, redraw){
   if(tap.size){ const r=el("div","row"), go=el("button","btn alt","Find new "+(tap.size===1?"leg":tap.size+" legs")), cl=el("button","btn alt","Clear"), m=el("div","mu");
     go.type=cl.type="button"; cl.onclick=()=>{ tap.clear(); redraw(); };
     go.onclick=()=>{ const now=Date.now(), legs=pbAllLegs(), others=(pbRows||[]).filter(o=>o.row!==b.row&&pbIsOpen(o,now)), plan=pbAssign(others,legs,now,true);
-      const avoid=pbOpenLegSets(); if(!pbEsc(b)) others.forEach(o=>{ const v=plan.get(o.row); if(v&&!pbEsc(o)&&v.ev*100>=BARS.parlayMin) avoid.push(new Set(v.legs.map(pbLegKey))); });
+      const avoid=pbOpenLegSets().filter(x=>pbEsc(b)||!x.esc); if(!pbEsc(b)) others.forEach(o=>{ const v=plan.get(o.row); if(v&&!pbEsc(o)&&v.ev*100>=BARS.parlayMin) avoid.push(new Set(v.legs.map(pbLegKey))); });
       const nb=pbSwapFind(b,legs,now,best,tap,avoid);
       if(!nb){ m.textContent="No other leg fits this boost right now without repeating one of your bets."; return; }
       pbNoLegs[key]=[...new Set((pbNoLegs[key]||[]).concat(best.legs.filter((x,j)=>tap.has(j)).map(pbLegKey)))]; store.set("pbNoLegs",pbNoLegs);
@@ -3329,6 +3333,7 @@ async function pbSaveBet(b, legs, odds, stake, bonus){
   const rows=legs.map((x,i)=>[res.row, logged, o.book, amer(odds), i+1, x.event, x.sport, x.matchup, x.market, x.side, x.line, x.prop?x.player:x.sel, amer(x.us), new Date(x.startMs).toISOString().slice(0,19)+"Z", "", ""]);
   const w2=[{range:"Parlay_Legs!A{r}:P{rEnd}",values:rows}];
   if(b.row) w2.push({range:`${PB_TAB}!K${b.row}`,values:[["Used"]]});
+  if(b.row&&pbEsc(b)) w2.push({range:`${PB_TAB}!Y${b.row}`,values:[[res.row]]});   // so flat boosts know this bet's legs came from an escalator
   try{ await runTx({append:{range:"Parlay_Legs!A1:A2000",first:1,rows:rows.length,max:2000,full:"Parlay_Legs is full past row 2000."},writes:w2}); }
   catch(e){ throw {message:"the bet is on Wagers (row "+res.row+"), but its legs didn't save ("+errText(e)+"), so it won't get a CLV."}; }
   return res;

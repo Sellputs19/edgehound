@@ -15,7 +15,7 @@ const sheet=Object.assign({},fx,{
  "Edge_Life!A2:J3000":[["e1|Moneyline||home","ncaab","A1 @ B1","T1 home",lg(t0),lg(last),2,2,"Present","",120,120,iso(st)],
                        ["e5|Spread|-2.5|home","ncaab","A5 @ B5","T5",lg(t0),lg(t0),2,1,"Gone",lg(last),-108,-108,iso(st)]],
  "Book_Limits!A2:I1000":[[46356,"Bally Bet","NCAAB","Moneyline",145,50,10,14.5,"first day limited"]],
- "Parlay_Boosts!A2:X200":[["2026-12-24 08:00","FanDuel","30","2","","","","25",lg(now+36*3600e3),"","Open","","","","","","","","Parlay","Both"],
+ "Parlay_Boosts!A2:Y200":[["2026-12-24 08:00","FanDuel","30","2","","","","25",lg(now+36*3600e3),"","Open","","","","","","","","Parlay","Both"],
    ["2026-12-24 09:00","FanDuel","25","1","1","","","",lg(now+80*3600e3),"NFL","Open","","","","","","","","Single","Game lines","g2","G2 @ H2"]],
  "Upcoming_Games!A2:D3000":[["ncaaf",iso(now+50*3600e3),"Iowa @ Notre Dame","u1"],["nfl",iso(now+60*3600e3),"Bears @ Lions","u2"]],
  "Props_Lines!A2:Q3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
@@ -95,7 +95,9 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
       a.ok(e.join()==="TeamH,TeamG,TeamF"&&f.join()==="TeamH,TeamG,TeamF","an escalator takes the best legs and doesn't block them for a flat boost: "+e+" / "+f);
       const ow=[{row:6000,result:"Pending",market:"Parlay"}], lb={6000:[{matchup:"AwayH @ HomeH",market:"Moneyline",sel:"TeamH",result:""},{matchup:"AwayG @ HomeG",market:"Moneyline",sel:"TeamG",result:""},{matchup:"AwayF @ HomeF",market:"Moneyline",sel:"TeamF",result:""}]};
       const e2=w.pbAssign([esc(80)],L,now,false,ow,lb).get(80).legs.map(x=>x.sel).sort().join();
-      a.ok(e2!=="TeamF,TeamG,TeamH"&&/TeamH|TeamG/.test(e2),"an escalator reuses open legs but never the exact same open bet: "+e2); }
+      a.ok(e2!=="TeamF,TeamG,TeamH"&&/TeamH|TeamG/.test(e2),"an escalator reuses open legs but never the exact same open bet: "+e2);
+      const f2=w.pbAssign([cp(90)],L,now,false,ow,lb,new Set([6000])).get(90).legs.map(x=>x.sel).join(), f3=w.pbAssign([cp(90)],L,now,false,ow,lb,new Set()).get(90).legs.map(x=>x.sel);
+      a.ok(f2==="TeamH,TeamG,TeamF"&&!f3.some(x=>/TeamH|TeamG|TeamF/.test(x)),"a placed escalator bet doesn't block a flat boost, a placed flat bet does: "+f2+" / "+f3); }
     const ow=[{row:5000,result:"Pending",market:"Moneyline",matchup:"AwayH @ HomeH",sel:"TeamH",book:"BetMGM"}];   // an open single at another book
     const sb={row:93,kind:"single",boost:30,nmin:1,nmax:1,book:"Fanatics",bets:"both",sports:"",games:[],expMs:now+9e6};
     const one=w.pbAssign([sb],L,now,false,ow).get(93); a.ok(one&&one.legs[0].sel!=="TeamH","an open bet at another book isn't suggested again: "+(one&&one.legs[0].sel));
