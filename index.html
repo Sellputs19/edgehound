@@ -3041,9 +3041,31 @@ function pbCombos(pool, nmin, nmax, score, most){
     for(let i=start;i<top.length;i++){ if(pick.some(x=>x.event===top[i].event)) continue; pick.push(top[i]); walk(i+1,n); pick.pop(); } };
   for(let n=Math.max(1,nmin);n<=Math.min(nmax,most||6);n++) walk(0,n);
   return out; }
-function pbBest(b, legs, nowMs, skip){   // skip: leg sets (pbSig) skipped on Picks, left out so the next best use of the boost comes up
+// no repeat parlays (Dec 26 2026, Kyle: "I got 3 of the same boost ... could we have it review my open bets and determine a new suggestion so I
+// don't end up repeating the same parlays?"): a suggestion can't be the same bet as an open bet (its saved legs on Parlay_Legs) or as the pick for
+// another open boost, and a parlay of 3+ legs can share only a few legs with any of them: 3-4 legs share at most 1, 5-6 share 2, 7-8 share 3. Open bets at every book count (Kyle: "review not just from that same book but all open bets"): parlays and boosted bets by
+// their saved legs, other open singles (spread, total, moneyline) by game, market and pick. Legs match by game, market and pick (a prop also by
+// player and over/under); the line is left out, so the same side at another number counts.
+const PB_GAME_MKTS=["Moneyline","Spread","Total"];
+function pbKeyOf(matchup, market, sel, side, player){ const g=pbNorm(matchup);
+  return PB_GAME_MKTS.includes(market)?[g,market,pbNorm(String(sel||"").replace(/[+-]?\d+(\.\d+)?/g," ").replace(/\bML\b/gi," "))].join("|"):[g,market,String(side||"").toLowerCase(),pbNorm(player)].join("|"); }
+function pbLegKey(x){ return pbKeyOf(x.matchup,x.market,x.prop?"":x.sel,x.side,x.prop?x.player:""); }
+function pbOpenLegSets(ws){ const open=(ws||wagers||[]).filter(w=>w.result==="Pending"||!w.result), out=[];
+  open.forEach(w=>{ const ls=hLegs&&hLegs[w.row];
+    if(ls&&ls.length) out.push(new Set(ls.map(l=>pbKeyOf(l.matchup,l.market,l.sel,l.side,l.sel))));
+    else if(PB_GAME_MKTS.includes(String(w.market||"").trim())) out.push(new Set([pbKeyOf(w.matchup,String(w.market).trim(),w.sel,"","")])); });
+  return out; }
+function pbOverlapOk(keys, avoid){ const n=keys.length, allow=Math.max(1,Math.ceil(n/2)-1);
+  return avoid.every(set=>{ const k=keys.filter(x=>set.has(x)).length; return !(k===n&&set.size===n)&&(n<3||k<=allow); }); }
+// each open boost's suggestion, soonest expiry first, each one kept apart from your open bets and the picks before it
+function pbAssign(boosts, legs, now, useSkips, ws){ const avoid=pbOpenLegSets(ws), out=new Map();
+  boosts.slice().sort((x,y)=>(x.expMs||Infinity)-(y.expMs||Infinity)||x.row-y.row).forEach(b=>{
+    const best=pbBest(b,legs,now,useSkips?pbSkipSet(b):null,avoid); out.set(b.row,best);
+    if(best&&best.ev*100>=BARS.parlayMin) avoid.push(new Set(best.legs.map(pbLegKey))); });
+  return out; }
+function pbBest(b, legs, nowMs, skip, avoid){   // skip: leg sets (pbSig) skipped on Picks, left out so the next best use of the boost comes up; avoid: leg-key sets not to repeat
   const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2), nmax=single?1:Math.max(nmin,b.nmax||nmin), boost=(b.boost||0)/100, tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null;
-  return pbCombos(pbLegsFor(b,legs,nowMs),nmin,nmax,ls=>{ if(skip&&skip.has(pbSig(ls))) return null; const pf=ls.reduce((t,x)=>t*x.fair,1), pd=ls.reduce((t,x)=>t*x.dec,1); if(tot&&pd<tot) return null;
+  return pbCombos(pbLegsFor(b,legs,nowMs),nmin,nmax,ls=>{ if(skip&&skip.has(pbSig(ls))) return null; if(avoid&&avoid.length&&!pbOverlapOk(ls.map(pbLegKey),avoid)) return null; const pf=ls.reduce((t,x)=>t*x.fair,1), pd=ls.reduce((t,x)=>t*x.dec,1); if(tot&&pd<tot) return null;
     const bp=pbEsc(b)?pbBoostAt(b,ls.length):(b.boost||0), pay=1+(pd-1)*(1+bp/100), ev=pf*pay-1; return {score:ev, ev, pd, pay, pf, boostPct:bp}; }, pbEsc(b)?8:6); }
 // "15% boost at 4 legs · " on an escalator's bet, so the price shown is clear
 function pbBoostNote(b, best){ return pbEsc(b)&&best?(best.boostPct!=null?best.boostPct:pbBoostAt(b,best.legs.length))+"% boost at "+best.legs.length+" legs · ":""; }
@@ -3056,7 +3078,7 @@ async function pbLoad(force){
     pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbGames=pbGamesParse(games); pbAt=Date.now(); }
   catch(e){ pbErr=errText(e); }
   pbBusy=false; if(pbErr){ renderPB(); pbPicksRefresh(); return; }
-  Promise.all([boostLoadPin(true),pbTeamsLoad()]).then(()=>{ renderPB(); pbPicksRefresh(); });
+  Promise.all([boostLoadPin(true),pbTeamsLoad(),hedgeLegsLoad()]).then(()=>{ renderPB(); pbPicksRefresh(); });   // open bets' legs too, so suggestions don't repeat them
   renderPB();
 }
 // each prop player's team (Dec 25 2026, Kyle: "it would be helpful if it listed what teams the player plays for"): the props run saves every
@@ -3134,7 +3156,8 @@ function renderPB(){
     l.append(s); fl.append(l); box.append(fl); }
   const shown=open.filter(b=>pbFBook==="all"||bookKey(b.book)===pbFBook).sort((x,y)=>(x.expMs||Infinity)-(y.expMs||Infinity)||x.row-y.row);
   if(open.length&&!shown.length) box.append(el("p","empty","No open boosts at that book."));
-  shown.forEach(b=>box.append(pbCard(b,legs,now)));
+  const plan=legs.length?pbAssign(open,legs,now,false):new Map();
+  shown.forEach(b=>box.append(pbCard(b,legs,now,plan.get(b.row))));
   if(pbMsg) box.append(el("p","ok",pbMsg));
   if(!pbForm){ const r=el("div","row"), a=el("button","btn alt","Add a boost"); a.type="button"; a.onclick=()=>{ pbForm=true; pbMsg=""; renderPB(); }; r.append(a);
     const rf=el("button","btn alt","Refresh prices"); rf.type="button"; rf.onclick=()=>pbLoad(true); r.append(rf); box.append(r); }
@@ -3158,7 +3181,8 @@ function pbPickList(now){
   if(Object.keys(keep).length!==Object.keys(pbSkips).length){ pbSkips=keep; store.set("pbSkips2",pbSkips); }   // forget skips of boosts that are used, removed or expired
   const out=[]; if(!legs.length) return {list:out, skipped:0, open:open.length, noLines:true};
   const skipped=Object.keys(pbSkips).length;
-  open.forEach(b=>{ const best=pbBest(b,legs,now,pbSkipSet(b)); if(!best||!(best.ev*100>=BARS.parlayMin)) return;
+  const plan=pbAssign(open,legs,now,true);
+  open.forEach(b=>{ const best=plan.get(b.row); if(!best||!(best.ev*100>=BARS.parlayMin)) return;
     out.push({b, best, stake:pbStake(best.ev,best.pay,b.maxBet)}); });
   out.sort((x,y)=>(x.b.expMs||Infinity)-(y.b.expMs||Infinity)||y.best.ev-x.best.ev);
   return {list:out, skipped, open:open.length};
@@ -3197,13 +3221,14 @@ function pbPickCard(x){
 }
 // redraw Picks once the boost data it waited for has loaded, or failed (so an error shows instead of "Loading" forever)
 function pbPicksRefresh(){ if(pbPicksWant&&(pbPicksOnly||rule==="tg")&&!pbBusy&&!boostPinBusy&&((pbRows&&boostPinRows)||pbErr||boostPinErr)){ pbPicksWant=false; renderRules(); renderPicks(); } }
-function pbCard(b, legs, now){
+function pbCard(b, legs, now, planned){
   const c=el("div","card"); c.append(el("div","sel",pbHead(b)));
   c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):b.sports?" · "+b.sports:"")+(b.bets!=="both"?" · "+(b.bets.startsWith("prop")?"props only":"game lines only"):"")+(b.note?" · "+b.note:"")));
   // while Log this bet is open, show the exact bet it logs (Dec 26 2026, Kyle: a 4-leg bet picked on Picks opened here as the 3-leg best,
   // because Picks leaves out skipped bets and this card didn't)
-  const chosen=pbLog&&pbLog.row===b.row&&pbLog.best?pbLog.best:null, best=chosen||(legs.length?pbBest(b,legs,now):null);
-  if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):pbGameWhy(b,legs)||"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
+  const chosen=pbLog&&pbLog.row===b.row&&pbLog.best?pbLog.best:null, best=chosen||(planned!==undefined?planned:(legs.length?pbBest(b,legs,now):null));
+  if(!best&&legs.length&&pbBest(b,legs,now)) c.append(el("div","mu","Its best bets would repeat one of your open bets or the pick for another of your boosts, and nothing different fits right now. The next scan checks again."));
+  else if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):pbGameWhy(b,legs)||"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
   else { const stake=pbStake(best.ev,best.pay,b.maxBet), good=best.ev*100>=BARS.parlayMin;
     const l=el("div"); best.legs.forEach(x=>l.append(el("div",null,(best.legs.length>1?"• ":"")+pbLegText(x)+(x.prop?"":" ("+x.matchup+")")))); c.append(l);
     c.append(el("div",good?"ok":"mu",pbBoostNote(b,best)+(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?" · bet $"+stake:"")+(good?"":" (under your "+BARS.parlayMin+"% bar)")));

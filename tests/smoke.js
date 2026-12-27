@@ -73,6 +73,17 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     const eb2=w.pbBest(eb,L,now), fl=w.pbBest({...eb,step:null},L,now);
     a.ok(eb2.legs.length===8&&eb2.boostPct===35&&Math.abs(eb2.pay-(1+(256-1)*1.35))<1e-9,"escalator picks the best leg count at its boost: "+eb2.legs.length+" legs "+eb2.boostPct+"%");
     a.ok(fl.legs.length===6&&fl.boostPct===10,"flat 10% boost stops at 6 legs: "+fl.legs.length+" legs"); }
+  { // no repeats (Dec 26 2026): copies of one boost get different parlays, sharing at most 1 leg at 3 legs; open bets at any book are avoided
+    const L=[0,1,2,3,4,5,6,7].map(i=>({event:"y"+i,market:"Moneyline",sel:"Team"+"ABCDEFGH"[i],matchup:"Away"+"ABCDEFGH"[i]+" @ Home"+"ABCDEFGH"[i],book:"Fanatics",us:100+i,dec:2+i/100,fair:0.5,startMs:now+5*3600e3,sport:"nfl",prop:false}));
+    const cp=r=>({row:r,kind:"parlay",boost:20,nmin:3,nmax:3,book:"Fanatics",bets:"both",sports:"",games:[],expMs:now+9e6});
+    const plan=w.pbAssign([cp(90),cp(91),cp(92)],L,now,false,[{row:1,result:"Win"}]), sets=[90,91,92].map(r=>plan.get(r)).map(b=>b&&b.legs.map(x=>x.sel));
+    console.log("COPIES:",JSON.stringify(sets));
+    a.ok(sets.every(x=>x&&x.length===3),"each copy gets a parlay");
+    for(let i=0;i<3;i++) for(let j=i+1;j<3;j++) a.ok(sets[i].filter(x=>sets[j].includes(x)).length<=1,"copies share at most 1 leg");
+    const ow=[{row:5000,result:"Pending",market:"Moneyline",matchup:"AwayH @ HomeH",sel:"TeamH",book:"BetMGM"}];   // an open single at another book
+    const sb={row:93,kind:"single",boost:30,nmin:1,nmax:1,book:"Fanatics",bets:"both",sports:"",games:[],expMs:now+9e6};
+    const one=w.pbAssign([sb],L,now,false,ow).get(93); a.ok(one&&one.legs[0].sel!=="TeamH","an open bet at another book isn't suggested again: "+(one&&one.legs[0].sel));
+    a.ok(w.pbAssign([sb],L,now,false,[{row:1,result:"Win"}]).get(93).legs[0].sel==="TeamH","without it, that bet is the best"); }
   click([...$("#picks").querySelectorAll("button")].find(b=>b.textContent==="Show skipped")); await sleep(50);
   a.ok(bp().length===bpN,"show skipped");
   const rs=$("#p-rule"); rs.value="boosts"; rs.dispatchEvent(new w.Event("change")); await sleep(50);
