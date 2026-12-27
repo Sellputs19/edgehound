@@ -3070,7 +3070,7 @@ function pbOverlapOk(keys, avoid){ return avoid.every(set=>!keys.some(x=>set.has
 function pbExactOk(keys, avoid){ return !avoid.some(set=>set.size===keys.length&&keys.every(x=>set.has(x))); }
 // straight bets (one leg: alert picks you logged, singles) don't block legs either (Dec 26 2026, Kyle: "If an alert tells me to bet a game, that game
 // should not be blocked as part of a parlay suggestion"); only the exact same bet is out
-function pbLegsOk(b, keys, avoid){ return !avoid||!avoid.length||(pbExactOk(keys,avoid.filter(x=>x.open))&&(pbEsc(b)||pbOverlapOk(keys,avoid.filter(x=>!x.free)))); }
+function pbLegsOk(b, keys, avoid, all){ return !avoid||!avoid.length||(pbExactOk(all||keys,avoid.filter(x=>x.open))&&(pbEsc(b)||pbOverlapOk(keys,avoid.filter(x=>!x.free)))); }   // all: the whole bet's legs, when keys are only the new ones
 // each open boost's suggestion, soonest expiry first, each one kept apart from your open bets and the picks before it
 function pbAssign(boosts, legs, now, useSkips, ws, legsBy, escRows){ const openSets=pbOpenLegSets(ws,legsBy,escRows), avoid=openSets.slice(), out=new Map();
   boosts.slice().sort((x,y)=>(x.expMs||Infinity)-(y.expMs||Infinity)||x.row-y.row).forEach(b=>{
@@ -3092,7 +3092,7 @@ function pbPinned(b, legs, nowMs){ const ids=pbPins[pbSkipKey(b)]; if(!ids) retu
 function pbSwapFind(b, legs, nowMs, best, tapped, avoid){
   const keep=best.legs.filter((x,i)=>!tapped.has(i)), k=best.legs.length-keep.length, no=new Set((pbNoLegs[pbSkipKey(b)]||[]).concat(best.legs.filter((x,i)=>tapped.has(i)).map(pbLegKey)));
   const ev=new Set(keep.map(x=>String(x.event))), pool=pbLegsFor(b,legs,nowMs).filter(x=>!ev.has(String(x.event))&&!no.has(pbLegKey(x)));
-  const r=pbCombos(pool,k,k,ls=>{ if(!pbLegsOk(b,(pbEsc(b)?keep.concat(ls):ls).map(pbLegKey),avoid)) return null; return pbScore(b,keep.concat(ls)); },k);
+  const r=pbCombos(pool,k,k,ls=>{ if(!pbLegsOk(b,ls.map(pbLegKey),avoid,keep.concat(ls).map(pbLegKey))) return null; return pbScore(b,keep.concat(ls)); },k);
   return r?Object.assign({},r,{legs:keep.concat(r.legs)}):null; }
 function pbBest(b, legs, nowMs, skip, avoid){   // skip: leg sets (pbSig) skipped on Picks, left out so the next best use of the boost comes up; avoid: leg-key sets not to repeat
   const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2), nmax=single?1:Math.max(nmin,b.nmax||nmin), boost=(b.boost||0)/100, tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null;
