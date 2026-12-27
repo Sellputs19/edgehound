@@ -15,7 +15,7 @@ const sheet=Object.assign({},fx,{
  "Edge_Life!A2:J3000":[["e1|Moneyline||home","ncaab","A1 @ B1","T1 home",lg(t0),lg(last),2,2,"Present","",120,120,iso(st)],
                        ["e5|Spread|-2.5|home","ncaab","A5 @ B5","T5",lg(t0),lg(t0),2,1,"Gone",lg(last),-108,-108,iso(st)]],
  "Book_Limits!A2:I1000":[[46356,"Bally Bet","NCAAB","Moneyline",145,50,10,14.5,"first day limited"]],
- "Parlay_Boosts!A2:V200":[["2026-12-24 08:00","FanDuel","30","2","","","","25",lg(now+36*3600e3),"","Open","","","","","","","","Parlay","Both"],
+ "Parlay_Boosts!A2:X200":[["2026-12-24 08:00","FanDuel","30","2","","","","25",lg(now+36*3600e3),"","Open","","","","","","","","Parlay","Both"],
    ["2026-12-24 09:00","FanDuel","25","1","1","","","",lg(now+80*3600e3),"NFL","Open","","","","","","","","Single","Game lines","g2","G2 @ H2"]],
  "Upcoming_Games!A2:D3000":[["ncaaf",iso(now+50*3600e3),"Iowa @ Notre Dame","u1"],["nfl",iso(now+60*3600e3),"Bears @ Lions","u2"]],
  "Props_Lines!A2:Q3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
@@ -58,6 +58,21 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   const bpN=bp().length, bpFirst=bp()[0].textContent; click([...bp()[0].querySelectorAll("button")].find(b=>b.textContent==="Skip")); await sleep(50);
   a.ok(/stay in Boost > Your boosts/.test($("#picks").textContent)&&!bp().some(c=>c.textContent===bpFirst),"boost skip hides that bet on Picks");
   a.ok(bp().some(c=>/30% parlay boost/.test(c.textContent)&&c.textContent!==bpFirst),"next best bet for the skipped boost shows");
+  { // Log this bet on that next best bet opens the Boost tab with the same legs and price (Dec 26: it showed the boost's overall best instead)
+    const nb=bp().find(c=>/30% parlay boost/.test(c.textContent)), legTxt=[...nb.querySelectorAll("div")].filter(x=>/^• /.test(x.textContent)).map(x=>x.textContent), okTxt=nb.querySelector(".ok").textContent;
+    click([...nb.querySelectorAll("button")].find(b=>b.textContent==="Log this bet")); await sleep(80);
+    const fm=$("#pbview form.log"), card=fm&&fm.closest(".card"); a.ok(card,"log form open on the Boost tab");
+    const cardLegs=[...card.querySelectorAll("div")].filter(x=>/^• /.test(x.textContent)).map(x=>x.textContent);
+    a.deepStrictEqual(cardLegs,legTxt,"Boost tab shows the legs picked on Picks"); a.ok(card.querySelector(".ok").textContent===okTxt,"same price and EV");
+    const want=(okTxt.match(/boosted ([+-]\d+)/)||[])[1]; a.ok(want&&Number(fm.querySelector("input").value)===Number(want),"form odds = the picked bet's boosted odds");
+    click([...fm.querySelectorAll("button")].find(b=>b.textContent==="Cancel")); await sleep(30); click($("#t-picks")); await sleep(30); }
+  { // escalating boost: 10% at 3 legs, +5% a leg, up to 55%; each leg count priced at its own boost
+    const eb={kind:"parlay",boost:10,nmin:3,nmax:12,step:5,cap:55,book:"Caesars",bets:"both",sports:"",games:[]};
+    a.ok(w.pbBoostAt(eb,3)===10&&w.pbBoostAt(eb,4)===15&&w.pbBoostAt(eb,12)===55&&w.pbBoostAt(eb,14)===55&&w.pbBoostAt({...eb,step:null},5)===10,"escalator boost by leg count");
+    const L=[0,1,2,3,4,5,6,7].map(i=>({event:"x"+i,market:"Moneyline",sel:"S"+i,book:"Caesars",us:100,dec:2,fair:0.5,startMs:now+5*3600e3,sport:"nfl",prop:false}));
+    const eb2=w.pbBest(eb,L,now), fl=w.pbBest({...eb,step:null},L,now);
+    a.ok(eb2.legs.length===8&&eb2.boostPct===35&&Math.abs(eb2.pay-(1+(256-1)*1.35))<1e-9,"escalator picks the best leg count at its boost: "+eb2.legs.length+" legs "+eb2.boostPct+"%");
+    a.ok(fl.legs.length===6&&fl.boostPct===10,"flat 10% boost stops at 6 legs: "+fl.legs.length+" legs"); }
   click([...$("#picks").querySelectorAll("button")].find(b=>b.textContent==="Show skipped")); await sleep(50);
   a.ok(bp().length===bpN,"show skipped");
   const rs=$("#p-rule"); rs.value="boosts"; rs.dispatchEvent(new w.Event("change")); await sleep(50);
@@ -119,7 +134,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   click([...$("#pbview").querySelectorAll("button")].find(b=>/Add a boost/.test(b.textContent))); await sleep(50);
   const af=[...$("#pbview").querySelectorAll("form")].pop(); const ai=[...af.querySelectorAll("input")]; type(ai[0],"25"); 
   af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
-  const nw=writes.filter(x=>/^Parlay_Boosts!A3:V3$/.test(x.range)).pop(); console.log("NEW BOOST:",JSON.stringify(nw&&nw.values)); a.ok(nw,"boost added");
+  const nw=writes.filter(x=>/^Parlay_Boosts!A3:X3$/.test(x.range)).pop(); console.log("NEW BOOST:",JSON.stringify(nw&&nw.values)); a.ok(nw,"boost added");
   a.ok(nw.values[0][20]===""&&nw.values[0][21]==="","no game = any game");
   { // game-specific boost (Dec 24 2026): the card prices only its game; the form picks a game with taps and fills the expiry
     const gc=[...$("#pbview").querySelectorAll(".card")].find(c=>/25% profit boost/.test(c.textContent)&&/only G2 @ H2/.test(c.textContent));
@@ -140,7 +155,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(/same game parlays can't be priced/.test(gf.textContent),"parlay on one game refused");
     const ks=gf.querySelector("#pb-kind"); ks.value="single"; ks.dispatchEvent(new w.Event("change"));
     gf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
-    const gw=writes.filter(x=>/^Parlay_Boosts!A3:V3$/.test(x.range)).pop(); console.log("GAME ROW:",JSON.stringify(gw.values));
+    const gw=writes.filter(x=>/^Parlay_Boosts!A3:X3$/.test(x.range)).pop(); console.log("GAME ROW:",JSON.stringify(gw.values));
     a.ok(gw.values[0][20]==="u1"&&gw.values[0][21]==="Iowa @ Notre Dame"&&gw.values[0][18]==="Single","game saved on U:V");
   }
   // bonus card

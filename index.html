@@ -3012,7 +3012,7 @@ function parsePB(values){
   return (values||[]).map((r,i)=>{ r=r||[]; const c=k=>r[k]==null?"":String(r[k]).trim();
     return {row:i+2, book:c(1), boost:num(c(2)), nmin:num(c(3)), nmax:num(c(4)), mlo:num(c(5)), mtot:num(c(6)), maxBet:num(c(7)), expires:c(8), expMs:pbTime(c(8)), sports:c(9),
       status:c(10), note:c(11), checked:c(12), bestNow:c(13), bestEv:num(c(14)), kind:/^single/i.test(c(18))?"single":"parlay", bets:c(19).toLowerCase()||"both",
-      games:c(20).split("|").map(x=>x.trim()).filter(Boolean), gameNames:c(21)}; }).filter(b=>b.book);
+      games:c(20).split("|").map(x=>x.trim()).filter(Boolean), gameNames:c(21), step:num(c(22).replace("%","")), cap:num(c(23).replace("%",""))}; }).filter(b=>b.book);
 }
 function pbIsOpen(b, nowMs){ return (!b.status||/^open$/i.test(b.status))&&!(b.expMs&&b.expMs<=nowMs); }
 function pbGameLegs(rows){ const out=[]; (rows||[]).forEach(r=>{ if(!r.event||!(r.fair>0&&r.fair<1)) return; (r.books||[]).forEach((us,j)=>{ if(us==null||Math.abs(us)<100) return;
@@ -3029,24 +3029,30 @@ function pbLegsFor(b, legs, nowMs){ const sp=String(b.sports||"").toLowerCase().
   const gm=b.games&&b.games.length?new Set(b.games):null;
   return legs.filter(x=>(!gm||gm.has(String(x.event)))&&bookKey(x.book)===bookKey(b.book)&&x.startMs&&x.startMs-nowMs>=10*60e3&&(lo==null||x.dec>=lo-1e-9)&&(gm||!sp.length||pbSportFits(sp,x.sport))&&
     (b.bets.startsWith("prop")?x.prop:b.bets.startsWith("game")?!x.prop:true)); }
-function pbCombos(pool, nmin, nmax, score){
+// escalating boost (Dec 26 2026, Kyle: "for each additional leg that is added to the parlay, the boost goes up by 5%. It starts at 10% with 3 legs
+// and goes up to 55% at 12+ legs"): Parlay_Boosts W = step per leg (%), X = cap (%); C is the boost at the min leg count. Same rule as scan.py pb_boost_at.
+function pbEsc(b){ return b&&b.kind!=="single"&&b.step>0; }
+function pbBoostAt(b, n){ const base=b.boost||0; if(!pbEsc(b)) return base; const v=base+b.step*Math.max(0,n-(b.nmin||2)); return b.cap>0?Math.min(v,b.cap):v; }
+function pbCombos(pool, nmin, nmax, score, most){
   const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
   const per={}, top=[]; Object.values(best).sort((a,b)=>b.fair*b.dec-a.fair*a.dec).forEach(x=>{ if(top.length>=16||(per[x.event]||0)>=2) return; per[x.event]=(per[x.event]||0)+1; top.push(x); });
   let out=null; const pick=[];
   const walk=(start,n)=>{ if(pick.length===n){ const ev=new Set(pick.map(x=>x.event)); if(ev.size<n) return; const r=score(pick); if(r&&(!out||r.score>out.score)) out=Object.assign({legs:pick.slice()},r); return; }
     for(let i=start;i<top.length;i++){ if(pick.some(x=>x.event===top[i].event)) continue; pick.push(top[i]); walk(i+1,n); pick.pop(); } };
-  for(let n=Math.max(1,nmin);n<=Math.min(nmax,6);n++) walk(0,n);
+  for(let n=Math.max(1,nmin);n<=Math.min(nmax,most||6);n++) walk(0,n);
   return out; }
 function pbBest(b, legs, nowMs, skip){   // skip: leg sets (pbSig) skipped on Picks, left out so the next best use of the boost comes up
   const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2), nmax=single?1:Math.max(nmin,b.nmax||nmin), boost=(b.boost||0)/100, tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null;
   return pbCombos(pbLegsFor(b,legs,nowMs),nmin,nmax,ls=>{ if(skip&&skip.has(pbSig(ls))) return null; const pf=ls.reduce((t,x)=>t*x.fair,1), pd=ls.reduce((t,x)=>t*x.dec,1); if(tot&&pd<tot) return null;
-    const pay=1+(pd-1)*(1+boost), ev=pf*pay-1; return {score:ev, ev, pd, pay, pf}; }); }
+    const bp=pbEsc(b)?pbBoostAt(b,ls.length):(b.boost||0), pay=1+(pd-1)*(1+bp/100), ev=pf*pay-1; return {score:ev, ev, pd, pay, pf, boostPct:bp}; }, pbEsc(b)?8:6); }
+// "15% boost at 4 legs · " on an escalator's bet, so the price shown is clear
+function pbBoostNote(b, best){ return pbEsc(b)&&best?(best.boostPct!=null?best.boostPct:pbBoostAt(b,best.legs.length))+"% boost at "+best.legs.length+" legs · ":""; }
 function pbStake(ev, pay, cap){ if(!(ev>0)||!(pay>1)) return null; const lim=Math.min(...[cap,maxBet].filter(x=>x>0)); let s=Math.min((bankroll||3500)*0.5*ev/(pay-1), lim);
   s=s>=5?5*Math.round(s/5):Math.max(1,Math.floor(s)); return Math.max(1,Math.min(s,Math.floor(lim))); }
 function pbAllLegs(){ return pbGameLegs(boostPinRows).concat(pbProps||[]); }
 async function pbLoad(force){
   if(pbBusy||!mcp||(!force&&pbRows&&Date.now()-pbAt<3*60e3)) return; pbBusy=true; pbErr=""; renderPB();
-  try{ const [rows,props,games]=await Promise.all([get(PB_TAB+"!A2:V200"),get("Props_Lines!A2:Q3000").catch(()=>[]),get("Upcoming_Games!A2:D3000").catch(()=>[])]);
+  try{ const [rows,props,games]=await Promise.all([get(PB_TAB+"!A2:X200"),get("Props_Lines!A2:Q3000").catch(()=>[]),get("Upcoming_Games!A2:D3000").catch(()=>[])]);
     pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbGames=pbGamesParse(games); pbAt=Date.now(); }
   catch(e){ pbErr=errText(e); }
   pbBusy=false; if(pbErr){ renderPB(); pbPicksRefresh(); return; }
@@ -3069,7 +3075,7 @@ async function pbTeamsLoad(){
   (pbProps||[]).forEach(x=>{ const t=(pbTeams[String(x.event)]||{})[pbNorm(x.player)]||""; x.team=t; x.sel=x.player+(t?" ("+t+")":"")+" "+x.side+" "+x.line+" "+x.market; });
 }
 function pbLegText(x){ return (x.prop?x.sel:plLegText({sel:cleanSel(x.sel,x.market),market:x.market,line:x.market==="Spread"?ownLine({market:x.market,sel:x.sel,line:x.line,side:x.side}):x.line}))+" "+amer(x.us); }
-function pbHead(b){ return b.book+" · "+(b.boost!=null?b.boost+"% ":"")+(b.kind==="single"?"profit boost":"parlay boost"+(b.nmin?" · "+b.nmin+(b.nmax&&b.nmax>b.nmin?"-"+b.nmax:"")+" legs":""))+(b.maxBet?" · max "+usd0(b.maxBet):""); }
+function pbHead(b){ return b.book+" · "+(b.boost!=null?b.boost+"% "+(pbEsc(b)?"+"+b.step+"% a leg"+(b.cap>0?" up to "+b.cap+"% ":" "):""):"")+(b.kind==="single"?"profit boost":"parlay boost"+(b.nmin?" · "+b.nmin+(b.nmax&&b.nmax>b.nmin?"-"+b.nmax:"")+" legs":""))+(b.maxBet?" · max "+usd0(b.maxBet):""); }
 // ---- game-specific boosts (Dec 24 2026, Kyle: books "offer boosts on specific games ... make it possible to add these game specific boosts",
 // "minimal effort as far as me typing"). Parlay_Boosts U = the games' Odds API event IDs joined with "|", V = their names. The form lists
 // upcoming games to tap (Upcoming_Games: the next 8 days, written by each daily scan from the free events list; plus Pinnacle_Lines games),
@@ -3180,7 +3186,7 @@ function pbPickCard(x){
   c.append(el("div","sel",pbHead(b)));
   c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):"")+(b.note?" · "+b.note:"")));
   const l=el("div"); best.legs.forEach(g=>l.append(el("div",null,(best.legs.length>1?"• ":"")+pbLegText(g)+(g.prop?"":" ("+g.matchup+")")))); c.append(l);
-  c.append(el("div","ok",(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(x.stake?" · bet $"+x.stake:"")));
+  c.append(el("div","ok",pbBoostNote(b,best)+(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(x.stake?" · bet $"+x.stake:"")));
   const r=el("div","row"), lg=el("button","btn","Log this bet"), sk=el("button","btn alt","Skip");
   lg.type=sk.type="button";
   lg.onclick=()=>{ pbLog={row:b.row, best, stake:x.stake}; pbMsg=""; showView("boost"); renderBoost(); renderPB();
@@ -3194,12 +3200,14 @@ function pbPicksRefresh(){ if(pbPicksWant&&(pbPicksOnly||rule==="tg")&&!pbBusy&&
 function pbCard(b, legs, now){
   const c=el("div","card"); c.append(el("div","sel",pbHead(b)));
   c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):b.sports?" · "+b.sports:"")+(b.bets!=="both"?" · "+(b.bets.startsWith("prop")?"props only":"game lines only"):"")+(b.note?" · "+b.note:"")));
-  const best=legs.length?pbBest(b,legs,now):null;
+  // while Log this bet is open, show the exact bet it logs (Dec 26 2026, Kyle: a 4-leg bet picked on Picks opened here as the 3-leg best,
+  // because Picks leaves out skipped bets and this card didn't)
+  const chosen=pbLog&&pbLog.row===b.row&&pbLog.best?pbLog.best:null, best=chosen||(legs.length?pbBest(b,legs,now):null);
   if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):pbGameWhy(b,legs)||"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
   else { const stake=pbStake(best.ev,best.pay,b.maxBet), good=best.ev*100>=BARS.parlayMin;
     const l=el("div"); best.legs.forEach(x=>l.append(el("div",null,(best.legs.length>1?"• ":"")+pbLegText(x)+(x.prop?"":" ("+x.matchup+")")))); c.append(l);
-    c.append(el("div",good?"ok":"mu",(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?" · bet $"+stake:"")+(good?"":" (under your "+BARS.parlayMin+"% bar)")));
-    if(good){ const r=el("div","row"), lg=el("button","btn","Log this bet"); lg.type="button"; lg.onclick=()=>{ pbLog={row:b.row, best, stake}; renderPB(); }; r.append(lg); c.append(r); }
+    c.append(el("div",good?"ok":"mu",pbBoostNote(b,best)+(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?" · bet $"+stake:"")+(good?"":" (under your "+BARS.parlayMin+"% bar)")));
+    if(good&&!chosen){ const r=el("div","row"), lg=el("button","btn","Log this bet"); lg.type="button"; lg.onclick=()=>{ pbLog={row:b.row, best, stake}; renderPB(); }; r.append(lg); c.append(r); }
     if(pbLog&&pbLog.row===b.row) c.append(pbLogForm(b,pbLog)); }
   const r2=el("div","row"), used=el("button","btn alt","Mark used"), rm=el("button","btn alt","Remove"), msg=el("div");
   used.type=rm.type="button"; used.onclick=()=>pbSetStatus(b,"Used",msg); rm.onclick=()=>pbSetStatus(b,"Removed",msg); r2.append(used,rm); c.append(r2,msg);
@@ -3240,7 +3248,7 @@ async function pbSaveBet(b, legs, odds, stake, bonus){
   const single=legs.length===1, x0=legs[0], plLegs=legs.map(x=>({sel:x.prop?x.sel:cleanSel(x.sel,x.market), market:x.prop?"Prop":x.market, line:x.prop?null:(x.market==="Spread"?ownLine({market:x.market,sel:x.sel,line:x.line,side:x.side}):x.line), matchup:x.matchup, sport:x.sport}));
   const sport=single?wagerSport(x0.sport):plSport(plLegs)||"Other";
   const o={dateSerial:betDateSerial(Date.now()), book:wagerBook(b.book), sport, matchup:single?x0.matchup:plMatchup(plLegs,false),
-    sel:(single?(x0.prop?x0.sel:cleanSel(x0.sel,x0.market)):plSel(plLegs,false))+(single&&!x0.prop?"":(b.boost?" ("+b.boost+"% boost)":"")+(bonus>0?" (bonus bet)":"")),   // a single game-line bet keeps a plain selection so the scan can grade it and take its closing line
+    sel:(single?(x0.prop?x0.sel:cleanSel(x0.sel,x0.market)):plSel(plLegs,false))+(single&&!x0.prop?"":(b.boost?" ("+pbBoostAt(b,legs.length)+"% boost)":"")+(bonus>0?" (bonus bet)":"")),   // a single game-line bet keeps a plain selection so the scan can grade it and take its closing line
     market:single?(x0.prop?"Prop":x0.market):"Parlay", line:single&&!x0.prop&&x0.market!=="Moneyline"?Number(plLegs[0].line):0, odds, stake, bonus};
   const startMax=Math.max(...legs.map(x=>x.startMs||0)), writes=[{range:"Wagers!A{r}:L{r}",values:[wagerRow(o)]}];
   if(bonus>0) writes.push({range:"Wagers!Z{r}",values:[[bonus]]});
@@ -3248,7 +3256,7 @@ async function pbSaveBet(b, legs, odds, stake, bonus){
   // EV when you bet (Stats > Boosts): the legs' Pinnacle no-vig chances multiplied x the odds you got - 1; and the boost %
   const pfAll=legs.length&&legs.every(x=>x.fair>0&&x.fair<1)?legs.reduce((t,x)=>t*x.fair,1):null, oN=num(odds);
   if(pfAll&&oN&&Math.abs(oN)>=100) writes.push({range:"Wagers!AE{r}",values:[[Math.round((pfAll*toDec(oN)-1)*10000)/100]]});
-  if(Number(b.boost)>0) writes.push({range:"Wagers!AF{r}",values:[[Number(b.boost)]]});
+  if(Number(b.boost)>0) writes.push({range:"Wagers!AF{r}",values:[[pbBoostAt(b,legs.length)]]});   // an escalator's boost at this leg count
   const res=await saveChange("bet","boost"+(b.row||"bonus"),o.sel+" "+amer(odds)+" at "+o.book+", "+m2(stake),{append:{range:"Wagers!A1:A5000",first:1,max:5000,full:"Wagers is full past row 5000."},writes,readBack:["Wagers!E{r}:F{r}"]});
   if(res.queued||!res.row) return res;
   const logged=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
@@ -3265,6 +3273,7 @@ function pbAddForm(){
   const kind=bSel("pb-kind","Boost type",[["parlay","Parlay boost"],["single","Profit boost (one bet)"]],"parlay"), bets=bSel("pb-bets","Bets",[["both","Game lines and props"],["game","Game lines only"],["props","Props only"]],"both");
   const pct=inp("Boost (%)","","decimal"), nmin=inp("Legs needed","3","decimal"), nmax=inp("Most legs (blank = same)","","decimal"), mlo=inp("Each leg at least (odds, blank = any)","","decimal",true);
   const mtot=inp("Parlay at least (odds, blank = any)","","decimal",true), mx=inp("Max bet ($)","","decimal");
+  const stp=inp("Boost grows per extra leg (%, blank = flat)","","decimal"), top=inp("Boost tops out at (%, blank = no cap)","","decimal");
   const exp=el("label",null,"Expires"), ei=el("input"); ei.type="datetime-local"; ei.value=new Date(Date.now()).toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,10)+"T23:59"; exp.append(ei);
   const sp=inp("Sports (blank = any; like NBA, Soccer or NCAA)","","text"), note=inp("Note","","text");
   let expTouched=false; ei.addEventListener("input",()=>{ expTouched=true; });
@@ -3273,20 +3282,22 @@ function pbAddForm(){
     if(gst.sel.length&&!expTouched){ const t=Math.max(...gst.sel.map(g=>g.startMs)); ei.value=new Date(t).toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16).replace(" ","T"); } });
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Save boost"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ pbForm=false; renderPB(); }; row.append(save,cancel);
-  const ks=kind.querySelector("select"), sync=()=>{ const s=ks.value==="single"; [nmin,nmax,mtot].forEach(x=>x.classList.toggle("hidden",s)); }; ks.addEventListener("change",sync); sync();
-  f.append(lb,kind,gp,bets,pct,nmin,nmax,mlo,mtot,mx,exp,sp,note,row,msg);
+  const ks=kind.querySelector("select"), sync=()=>{ const s=ks.value==="single"; [nmin,nmax,mtot,stp,top].forEach(x=>x.classList.toggle("hidden",s)); }; ks.addEventListener("change",sync); sync();
+  f.append(lb,kind,gp,bets,pct,nmin,nmax,stp,top,mlo,mtot,mx,exp,sp,note,row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return;
     const p=num(val(pct)), single=ks.value==="single", n1=single?1:num(val(nmin)), n2=num(val(nmax)), lo=num(val(mlo)), to=num(val(mtot)), m=num(val(mx));
     if(!(p>0)){ msg.textContent="Enter the boost, like 30 for 30%."; return; }
+    const st=single?null:num(val(stp)), tp=single?null:num(val(top));
+    if(st!=null&&!(st>0)||tp!=null&&!(tp>=p)){ msg.textContent="Grows per leg is a % like 5, and tops out has to be at least the starting boost (or leave them blank)."; return; }
     if(!single&&!(n1>=2&&n1<=6)){ msg.textContent="Legs needed has to be 2 to 6."; return; }
     if(lo!=null&&Math.abs(lo)<100||to!=null&&Math.abs(to)<100){ msg.textContent="Odds look like -200 or +300 (or leave them blank)."; return; }
     if(!ei.value){ msg.textContent="Pick when the boost expires."; return; }
     if(!single&&gst.sel.length&&gst.sel.length<Math.max(2,n1||2)){ msg.textContent="A parlay boost needs legs from "+Math.max(2,n1||2)+" games (same game parlays can't be priced). Pick more games, or choose Profit boost."; return; }
     const now=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
     const rowV=[now, bk.value, p, single?1:n1, single?1:(n2&&n2>=n1?n2:""), lo==null?"":lo, single||to==null?"":to, m==null?"":m, ei.value.replace("T"," "), val(sp), "Open", val(note), "", "", "", "", "", "", single?"Single":"Parlay", ks&&$("#pb-bets").value==="props"?"Props":$("#pb-bets").value==="game"?"Game lines":"Both",
-      gst.sel.map(g=>g.event).join("|"), gst.sel.map(g=>g.matchup).join(", ")];
+      gst.sel.map(g=>g.event).join("|"), gst.sel.map(g=>g.matchup).join(", "), st==null?"":st, tp==null?"":tp];
     busy=true; save.disabled=true; msg.textContent="Saving…";
-    try{ const res=await saveChange("boost","pbnew",bk.value+" "+p+"% boost",{append:{range:PB_TAB+"!A1:A200",first:1,max:200,full:"Parlay_Boosts is full past row 200."},writes:[{range:PB_TAB+"!A{r}:V{r}",values:[rowV]}]});
+    try{ const res=await saveChange("boost","pbnew",bk.value+" "+p+"% boost",{append:{range:PB_TAB+"!A1:A200",first:1,max:200,full:"Parlay_Boosts is full past row 200."},writes:[{range:PB_TAB+"!A{r}:X{r}",values:[rowV]}]});
       busy=false; pbForm=false; pbMsg="Saved: "+bk.value+" "+p+"% "+(single?"profit":"parlay")+" boost"+(gst.sel.length?" on "+gst.sel.map(g=>g.matchup).join(", "):"")+". The next scan checks it."; pbRows=null; pbLoad(true); }
     catch(e){ busy=false; msg.textContent=errText(e); save.disabled=false; } };
   return f;
