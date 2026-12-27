@@ -3046,19 +3046,21 @@ function pbCombos(pool, nmin, nmax, score, most){
 // another open boost, and a parlay of 3+ legs can share only a few legs with any of them: 3-4 legs share at most 1, 5-6 share 2, 7-8 share 3. Open bets at every book count (Kyle: "review not just from that same book but all open bets"): parlays and boosted bets by
 // their saved legs, other open singles (spread, total, moneyline) by game, market and pick. Legs match by game, market and pick (a prop also by
 // player and over/under); the line is left out, so the same side at another number counts.
+// A parlay already marked lost, or with a lost leg on Parlay_Legs, is left out: its other legs can be suggested again.
 const PB_GAME_MKTS=["Moneyline","Spread","Total"];
 function pbKeyOf(matchup, market, sel, side, player){ const g=pbNorm(matchup);
   return PB_GAME_MKTS.includes(market)?[g,market,pbNorm(String(sel||"").replace(/[+-]?\d+(\.\d+)?/g," ").replace(/\bML\b/gi," "))].join("|"):[g,market,String(side||"").toLowerCase(),pbNorm(player)].join("|"); }
 function pbLegKey(x){ return pbKeyOf(x.matchup,x.market,x.prop?"":x.sel,x.side,x.prop?x.player:""); }
-function pbOpenLegSets(ws){ const open=(ws||wagers||[]).filter(w=>w.result==="Pending"||!w.result), out=[];
-  open.forEach(w=>{ const ls=hLegs&&hLegs[w.row];
+function pbOpenLegSets(ws, legsBy){ const open=(ws||wagers||[]).filter(w=>w.result==="Pending"||!w.result), out=[], HL=legsBy||hLegs;
+  open.forEach(w=>{ const ls=HL&&HL[w.row];
+    if(ls&&ls.some(l=>/^loss$/i.test(l.result))) return;   // a parlay with a lost leg is already dead, so its other legs are free to use again (Kyle, Dec 26)
     if(ls&&ls.length) out.push(new Set(ls.map(l=>pbKeyOf(l.matchup,l.market,l.sel,l.side,l.sel))));
     else if(PB_GAME_MKTS.includes(String(w.market||"").trim())) out.push(new Set([pbKeyOf(w.matchup,String(w.market).trim(),w.sel,"","")])); });
   return out; }
 function pbOverlapOk(keys, avoid){ const n=keys.length, allow=Math.max(1,Math.ceil(n/2)-1);
   return avoid.every(set=>{ const k=keys.filter(x=>set.has(x)).length; return !(k===n&&set.size===n)&&(n<3||k<=allow); }); }
 // each open boost's suggestion, soonest expiry first, each one kept apart from your open bets and the picks before it
-function pbAssign(boosts, legs, now, useSkips, ws){ const avoid=pbOpenLegSets(ws), out=new Map();
+function pbAssign(boosts, legs, now, useSkips, ws, legsBy){ const avoid=pbOpenLegSets(ws,legsBy), out=new Map();
   boosts.slice().sort((x,y)=>(x.expMs||Infinity)-(y.expMs||Infinity)||x.row-y.row).forEach(b=>{
     const best=pbBest(b,legs,now,useSkips?pbSkipSet(b):null,avoid); out.set(b.row,best);
     if(best&&best.ev*100>=BARS.parlayMin) avoid.push(new Set(best.legs.map(pbLegKey))); });

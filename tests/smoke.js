@@ -83,6 +83,10 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     const ow=[{row:5000,result:"Pending",market:"Moneyline",matchup:"AwayH @ HomeH",sel:"TeamH",book:"BetMGM"}];   // an open single at another book
     const sb={row:93,kind:"single",boost:30,nmin:1,nmax:1,book:"Fanatics",bets:"both",sports:"",games:[],expMs:now+9e6};
     const one=w.pbAssign([sb],L,now,false,ow).get(93); a.ok(one&&one.legs[0].sel!=="TeamH","an open bet at another book isn't suggested again: "+(one&&one.legs[0].sel));
+    { const pl=[{matchup:"AwayH @ HomeH",market:"Moneyline",sel:"TeamH",result:""},{matchup:"AwayG @ HomeG",market:"Moneyline",sel:"TeamG",result:""},{matchup:"AwayF @ HomeF",market:"Moneyline",sel:"TeamF",result:""}];
+      const op=[{row:5001,result:"Pending",market:"Parlay"}], c3=cp(94), pick=lb=>w.pbAssign([c3],L,now,false,op,{5001:lb}).get(94).legs.map(x=>x.sel).sort().join();
+      a.ok(pick(pl)!=="TeamF,TeamG,TeamH","an open parlay's legs aren't repeated");
+      a.ok(pick(pl.map((x,i)=>i===2?{...x,result:"Loss"}:x))==="TeamF,TeamG,TeamH","after one of its legs loses, its other legs can be used again"); }
     a.ok(w.pbAssign([sb],L,now,false,[{row:1,result:"Win"}]).get(93).legs[0].sel==="TeamH","without it, that bet is the best"); }
   click([...$("#picks").querySelectorAll("button")].find(b=>b.textContent==="Show skipped")); await sleep(50);
   a.ok(bp().length===bpN,"show skipped");
