@@ -97,7 +97,9 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
       const e2=w.pbAssign([esc(80)],L,now,false,ow,lb).get(80).legs.map(x=>x.sel).sort().join();
       a.ok(e2!=="TeamF,TeamG,TeamH"&&/TeamH|TeamG/.test(e2),"an escalator reuses open legs but never the exact same open bet: "+e2);
       const f2=w.pbAssign([cp(90)],L,now,false,ow,lb,new Set([6000])).get(90).legs.map(x=>x.sel).join(), f3=w.pbAssign([cp(90)],L,now,false,ow,lb,new Set()).get(90).legs.map(x=>x.sel);
-      a.ok(f2==="TeamH,TeamG,TeamF"&&!f3.some(x=>/TeamH|TeamG|TeamF/.test(x)),"a placed escalator bet doesn't block a flat boost, a placed flat bet does: "+f2+" / "+f3); }
+      a.ok(f2==="TeamH,TeamG,TeamE"&&!f3.some(x=>/TeamH|TeamG|TeamF/.test(x)),"a placed escalator bet doesn't block a flat boost, a placed flat bet does: "+f2+" / "+f3);
+      const sw=[{row:6001,result:"Pending",market:"Moneyline",matchup:"AwayH @ HomeH",sel:"TeamH"}], f4=w.pbAssign([cp(90)],L,now,false,sw,{},new Set()).get(90).legs.map(x=>x.sel).join();
+      a.ok(f4==="TeamH,TeamG,TeamF","an open straight bet doesn't block a flat parlay's legs: "+f4); }
     const ow=[{row:5000,result:"Pending",market:"Moneyline",matchup:"AwayH @ HomeH",sel:"TeamH",book:"BetMGM"}];   // an open single at another book
     const sb={row:93,kind:"single",boost:30,nmin:1,nmax:1,book:"Fanatics",bets:"both",sports:"",games:[],expMs:now+9e6};
     const one=w.pbAssign([sb],L,now,false,ow).get(93); a.ok(one&&one.legs[0].sel!=="TeamH","an open bet at another book isn't suggested again: "+(one&&one.legs[0].sel));
