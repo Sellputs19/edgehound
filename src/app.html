@@ -2024,7 +2024,7 @@ function hedgeCard(w, st){
   pct.oninput=()=>{ S.amt=null; S.stakeTyped=false; calc(); };   // the slider takes over from a typed amount
   calc(); return f;
 }
-let payForm=null, cashForm=null, frame="today", dayOpen={}, hBook=store.get("hBook","all"), hRes=store.get("hRes","all"), hSport=store.get("hSport","all");
+let payForm=null, cashForm=null, resForm=null, frame="today", dayOpen={}, hBook=store.get("hBook","all"), hRes=store.get("hRes","all"), hSport=store.get("hSport","all");
 // Cash out on an open bet (edit=false), or change the amount on one already cashed out (edit=true, from History)
 function cashOutForm(w, edit){
   const stake=cashStake(w), f=el("form","log"), pay=inp("Amount the book paid you ($)",edit&&w.cashOut!=null?String(w.cashOut):"","decimal");
@@ -2069,7 +2069,7 @@ function renderHistory(){
   const fl=el("div","filters");
   const pick=(id,lbl,opts,cur,set)=>{ const l=el("label",null,lbl), s=el("select"); s.id=id;
     opts.forEach(([v,t])=>{const o=el("option",null,t); o.value=v; s.append(o);}); s.value=cur;
-    s.onchange=()=>{ set(s.value); payForm=null; cashForm=null; dayOpen={}; renderHistory(); const n=$("#"+id); if(n) n.focus(); };
+    s.onchange=()=>{ set(s.value); payForm=null; cashForm=null; resForm=null; dayOpen={}; renderHistory(); const n=$("#"+id); if(n) n.focus(); };
     l.append(s); return l; };
   fl.append(pick("h-frame","Time frame",FRAMES,frame,v=>{frame=v;}),
     pick("h-sport","Sport",[["all","All"]].concat(sports.map(s=>[s,s])),hSport,v=>{hSport=v; store.set("hSport",v);}),
@@ -2085,7 +2085,7 @@ function renderHistory(){
     .forEach(([v,l],i)=>{const d=el("div"); d.append(el("b",i===1?(pl>0?"pos":pl<0?"neg":null):null,v),el("small",null,l)); sum.append(d);});
   fitTiles(sum); box.append(sum);
   if(!list.length){ box.append(el("p","empty","No bets"+fdesc+" on Wagers for "+words+".")); return; }
-  box.append(el("p","mu",list.length+(list.length===1?" bet":" bets")+fdesc+" on Wagers for "+words+", by game day. Bets on games after today show up on their game day, or today once you grade them. On a win, tap Fix payout to enter the exact amount the book paid."));
+  box.append(el("p","mu",list.length+(list.length===1?" bet":" bets")+fdesc+" on Wagers for "+words+", by game day. Bets on games after today show up on their game day, or today once you grade them. On a win, tap Fix payout to enter the exact amount the book paid. Graded one wrong? Tap Change result."));
   const today=Math.floor(azSerial(Date.now())), days=[...new Set(list.map(w=>w.hday))], short=frame==="today"||frame==="d3";
   days.forEach((d,i)=>{
     const g=list.filter(w=>w.hday===d), gd=g.filter(w=>w.result&&w.result!=="Pending"), gp=gd.reduce((t,w)=>t+(w.profit||0),0);
@@ -2096,7 +2096,7 @@ function renderHistory(){
     // longer time frames: one fold per day, the newest open, so the totals stay near the top
     const det=el("details"), sm=el("summary"); det.style.marginTop="6px";
     const t=el("span"); t.append(el("b",null,head), el("span","mu"," · "+sub)); sm.append(t); det.append(sm);
-    det.open=dayOpen[d]!=null?dayOpen[d]:i===0||g.some(w=>w.row===payForm||w.row===cashForm);
+    det.open=dayOpen[d]!=null?dayOpen[d]:i===0||g.some(w=>w.row===payForm||w.row===cashForm||w.row===resForm);
     let filled=false; const fill=()=>{ if(filled) return; filled=true; g.forEach(w=>det.append(histCard(w))); };
     if(det.open) fill();
     det.ontoggle=()=>{ dayOpen[d]=det.open; if(det.open) fill(); };
@@ -2116,15 +2116,62 @@ function histCard(w){
   else if(res==="Cash Out") pr.append(el("span",null,m2(w.stake||0)+bn+" cashed out for "+(w.cashOut!=null?"$"+w.cashOut.toFixed(2):"an amount not on Wagers")+", "+((w.profit||0)<0?"lost $":"won $")+Math.abs(w.profit||0).toFixed(2)));
   else pr.append(el("span",null,m2(w.stake||0)+bn+" to win $"+payout(w.odds,w.stake).toFixed(2)));
   c.append(pr);
-  if(res==="Win"){
-    const row=el("div","row"), b=el("button","btn alt","Fix payout"); b.onclick=()=>{payForm=payForm===w.row?null:w.row; renderHistory();}; row.append(b); c.append(row);
-    if(payForm===w.row) c.append(payoutForm(w));
-  }
-  if(res==="Cash Out"){
-    const row=el("div","row"), b=el("button","btn alt","Change amount"); b.onclick=()=>{cashForm=cashForm===w.row?null:w.row; renderHistory();}; row.append(b); c.append(row);
-    if(cashForm===w.row) c.append(cashOutForm(w,true));
+  if(HIST_DONE.includes(res)){   // settled: Fix payout (win) or Change amount (cash out), and Change result on all of them
+    const row=el("div","row");
+    if(res==="Win"){ const b=el("button","btn alt","Fix payout"); b.onclick=()=>{payForm=payForm===w.row?null:w.row; cashForm=resForm=null; renderHistory();}; row.append(b); }
+    if(res==="Cash Out"){ const b=el("button","btn alt","Change amount"); b.onclick=()=>{cashForm=cashForm===w.row?null:w.row; payForm=resForm=null; renderHistory();}; row.append(b); }
+    const cr=el("button","btn alt","Change result"); cr.onclick=()=>{resForm=resForm===w.row?null:w.row; payForm=cashForm=null; renderHistory();}; row.append(cr);
+    c.append(row);
+    if(res==="Win"&&payForm===w.row) c.append(payoutForm(w));
+    if(res==="Cash Out"&&cashForm===w.row) c.append(cashOutForm(w,true));
+    if(resForm===w.row) c.append(resultForm(w));
   }
   return c;
+}
+// Change result (Dec 27 2026, Kyle: "Add the button too"): fix a bet graded wrong. Win, Loss or Push sets Result (L) and Settled (P) = TRUE;
+// Pending sets Settled FALSE, so the bet is open again (Open bets, Dashboard) and the scan's auto-grader, which only grades rows that are
+// exactly "Pending", can settle it. Leaving Cash Out clears Cash Out ($) (AA). Profit (M) and every Dashboard total are sheet formulas
+// off L, so they recompute. Odds (I) stay as they are, a Fix payout's exact odds included. Auto Note (AD) says it was changed by hand.
+var HIST_DONE=["Win","Loss","Push","Cash Out"], RES_TO=["Win","Loss","Push","Pending"];
+function resultProfit(w, res){   // the sheet's Profit formula (M), for the preview
+  const bonusOnly=String(w.stakeType||"").trim()==="Bonus";
+  if(res==="Win") return Math.round(payout(w.odds,w.stake||0)*100)/100;
+  if(res==="Loss") return bonusOnly?0:-cashPart(w);
+  if(res==="Push") return 0;
+  return null; }
+function resultNote(w, to, nowMs){ return "Hand "+new Date(nowMs).toLocaleString("en-US",{timeZone:"America/Phoenix",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})+": changed "+(w.result==="Cash Out"?"Cash Out":w.result)+" to "+to+" in EdgeHound"; }
+function resultWrites(w, to, nowMs){
+  const r=w.row, out=[{range:`Wagers!L${r}`,values:[[to]]},{range:`Wagers!P${r}`,values:[[to!=="Pending"]]}];
+  if(w.result==="Cash Out") out.push({range:`Wagers!AA${r}`,values:[[""]]});
+  out.push({range:`Wagers!AD${r}`,values:[[resultNote(w,to,nowMs)]]});
+  return out; }
+function resultForm(w){
+  const f=el("form","log"), from=w.result, seg=el("div","chseg full"), note=el("p","mu full"), msg=el("div","full"), row=el("div","full row");
+  const save=el("button","btn","Save"), cancel=el("button","btn alt","Cancel"); save.type="submit"; cancel.type="button"; save.disabled=true;
+  cancel.onclick=()=>{resForm=null; renderHistory();};
+  let to=null; const opts=RES_TO.filter(x=>x!==from);
+  const lead=el("p","full"); lead.style.margin="0"; lead.textContent="Wagers has this bet as "+(from==="Cash Out"?"cashed out":from)+". Change it to:";
+  const draw=()=>{ [...seg.children].forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.v===to))); save.disabled=!to;
+    if(!to){ note.textContent="Pick the right result."; return; }
+    const parts=[], pr=resultProfit(w,to), parlay=/^(parlay|prop)$/i.test(String(w.market||"").trim());
+    if(to==="Pending"){ parts.push("It goes back to Open bets, and its "+m2(cashPart(w))+" counts as open again until it's graded.");
+      parts.push(parlay?"If its legs are saved, the next scan grades it again from them.":"The next scan grades it on its own once the game is over, or you can grade it in Open bets."); }
+    else parts.push("Profit becomes "+(pr<0?"-$":pr>0?"+$":"$")+Math.abs(pr).toFixed(2)+(from!=="Pending"&&w.profit!=null?" (now "+(w.profit<0?"-$":"+$")+Math.abs(w.profit).toFixed(2)+")":"")+".");
+    if(from==="Cash Out"&&w.cashOut!=null) parts.push("The $"+w.cashOut.toFixed(2)+" cash out amount is cleared.");
+    note.textContent=parts.join(" "); };
+  opts.forEach(v=>{ const b=el("button","chip",v); b.type="button"; b.dataset.v=v; b.onclick=()=>{ to=v; msg.textContent=""; draw(); }; seg.append(b); });
+  draw(); row.append(save,cancel); f.append(lead,seg,note,row,msg);
+  f.onsubmit=async ev=>{ ev.preventDefault(); if(busy||!to) return;
+    busy=true; save.disabled=cancel.disabled=true; [...seg.children].forEach(b=>b.disabled=true); msg.textContent="Saving…";
+    try{
+      const res=await saveChange("result",w.row,w.sel+": "+from+" to "+to,{
+        checks:[...rowChecks(w,"that row changed on the sheet. Tap Refresh."),{range:`Wagers!E${w.row}:L${w.row}`,col:7,is:[from],msg:"Wagers no longer shows this bet as "+(from==="Cash Out"?"cashed out":from)+". Tap Refresh."}],
+        writes:resultWrites(w,to,Date.now()), readBack:[`Wagers!M${w.row}`]});
+      const back=(res.back||[])[0]||[], pv=back[0]&&back[0][0]!==""?back[0][0]:null;
+      resForm=null; status(savedText(res,w.sel+": changed to "+to+(to==="Pending"?", back in Open bets.":res.queued||pv==null?".":", profit now "+pv+".")),true); busy=false; if(res.queued) renderAll(); else await load();
+    }catch(e){ msg.textContent=errText(e); save.disabled=cancel.disabled=false; [...seg.children].forEach(b=>b.disabled=false); busy=false; }
+  };
+  return f;
 }
 function payoutForm(w){
   const cash=cashPart(w), f=el("form","log"), pay=inp("Total paid by the book ($)",(cash+(w.profit||0)).toFixed(2),"decimal");
