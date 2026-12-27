@@ -3493,10 +3493,10 @@ function pbAddForm(eb){
   if(eb){ const m=BOOKS.find(x=>bookKey(x)===bookKey(eb.book)); if(m) bk.value=m; else { const o=el("option",null,eb.book); o.value=eb.book; bk.append(o); bk.value=eb.book; } }
   const lb=el("label",null,"Book"); lb.append(bk);
   const sx=v=>v==null?"":String(v), idp=eb?"pb-e"+eb.row+"-":"pb-";
-  const kind=bSel(idp+"kind","Boost type",[["parlay","Parlay boost"],["single","Profit boost (one bet)"]],eb?eb.kind:"parlay"), bets=bSel(idp+"bets","Bets",[["both","Game lines and props"],["game","Game lines only"],["props","Props only"]],eb?(eb.bets.startsWith("prop")?"props":eb.bets.startsWith("game")?"game":"both"):"both");
+  const kind=bSel(idp+"kind","Boost type",[["parlay","Parlay boost"],["escalator","Escalator parlay boost"],["single","Profit boost (one bet)"]],eb?(eb.kind==="single"?"single":pbEsc(eb)?"escalator":"parlay"):"parlay"), bets=bSel(idp+"bets","Bets",[["both","Game lines and props"],["game","Game lines only"],["props","Props only"]],eb?(eb.bets.startsWith("prop")?"props":eb.bets.startsWith("game")?"game":"both"):"both");
   const pct=inp("Boost (%)",eb?sx(eb.boost):"","decimal"), nmin=inp("Legs needed",eb?sx(eb.nmin):"3","decimal"), nmax=inp("Most legs (blank = same)",eb&&eb.nmax!==eb.nmin?sx(eb.nmax):"","decimal"), mlo=inp("Each leg at least (odds, blank = any)",eb?sx(eb.mlo):"","decimal",true);
   const mtot=inp("Parlay at least (odds, blank = any)",eb?sx(eb.mtot):"","decimal",true), mx=inp("Max bet ($)",eb?sx(eb.maxBet):"","decimal"), mw=inp("Max extra winnings ($, blank = no cap)",eb?sx(eb.maxWin):"","decimal");
-  const stp=inp("Boost grows per extra leg (%, blank = flat)",eb?sx(eb.step):"","decimal"), top=inp("Boost tops out at (%, blank = no cap)",eb?sx(eb.cap):"","decimal");
+  const stp=inp("Boost grows per extra leg (%)",eb?sx(eb.step):"","decimal"), top=inp("Boost tops out at (%, blank = no cap)",eb?sx(eb.cap):"","decimal");
   const exp=el("label",null,"Expires"), ei=el("input"); ei.type="datetime-local";
   ei.value=eb&&eb.expMs?new Date(eb.expMs).toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16).replace(" ","T"):new Date(Date.now()).toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,10)+"T23:59"; exp.append(ei);
   // sport chips (Dec 26 2026, Kyle: "select which sports it applies to rather than typing the sports ... all of the sports I bet with the exception
@@ -3525,12 +3525,15 @@ function pbAddForm(eb){
   if(gst.sel.length) sp.classList.add("hidden");
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn",eb?"Save changes":"Save boost"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ pbForm=false; pbEdit=null; renderPB(); }; row.append(save,cancel);
-  const ks=kind.querySelector("select"), sync=()=>{ const s=ks.value==="single"; [nmin,nmax,mtot,stp,top].forEach(x=>x.classList.toggle("hidden",s)); }; ks.addEventListener("change",sync); sync();
+  // Escalator parlay boost is its own type (Dec 27 2026, Kyle: "make it so the escalator shows up in the parlay type drop down and the bet grows and
+  // boost tops out at only show up when that is selected"); it saves as a parlay with a step (W) and cap (X), as before
+  const ks=kind.querySelector("select"), sync=()=>{ const s=ks.value==="single", e=ks.value==="escalator"; [nmin,nmax,mtot].forEach(x=>x.classList.toggle("hidden",s)); [stp,top].forEach(x=>x.classList.toggle("hidden",!e)); }; ks.addEventListener("change",sync); sync();
   f.append(lb,kind,gp,bets,pct,nmin,nmax,stp,top,mlo,mtot,mx,mw,exp,sp,note,row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return;
     const p=num(val(pct)), single=ks.value==="single", n1=single?1:num(val(nmin)), n2=num(val(nmax)), lo=num(val(mlo)), to=num(val(mtot)), m=num(val(mx)), mwin=num(val(mw));
     if(!(p>0)){ msg.textContent="Enter the boost, like 30 for 30%."; return; }
-    const st=single?null:num(val(stp)), tp=single?null:num(val(top));
+    const esc=ks.value==="escalator", st=esc?num(val(stp)):null, tp=esc?num(val(top)):null;
+    if(esc&&!(st>0)){ msg.textContent="Enter how much the boost grows per extra leg, like 5 for 5%."; return; }
     if(st!=null&&!(st>0)||tp!=null&&!(tp>=p)){ msg.textContent="Grows per leg is a % like 5, and tops out has to be at least the starting boost (or leave them blank)."; return; }
     if(!single&&!(n1>=2&&n1<=6)){ msg.textContent="Legs needed has to be 2 to 6."; return; }
     if(lo!=null&&Math.abs(lo)<100||to!=null&&Math.abs(to)<100){ msg.textContent="Odds look like -200 or +300 (or leave them blank)."; return; }

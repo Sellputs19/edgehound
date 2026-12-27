@@ -175,6 +175,11 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(ae&&typeof ae.values[0][0]==="number"&&ae.values[0][0]>0,"EV when bet saved"); a.ok(af&&af.values[0][0]===30,"boost % saved"); }
   // add boost form
   click([...$("#pbview").querySelectorAll("button")].find(b=>/Add a boost/.test(b.textContent))); await sleep(50);
+  { const ef=[...$("#pbview").querySelectorAll("form")].pop(), lab=t=>[...ef.querySelectorAll("label")].find(l=>l.textContent.startsWith(t)), k=ef.querySelector("select[id$=kind]");
+    a.ok(lab("Boost grows").classList.contains("hidden")&&lab("Boost tops out").classList.contains("hidden"),"escalator boxes hidden for a parlay boost");
+    a.ok([...k.options].some(o=>o.textContent==="Escalator parlay boost"),"escalator in Boost type");
+    k.value="escalator"; k.dispatchEvent(new w.Event("change")); a.ok(!lab("Boost grows").classList.contains("hidden")&&!lab("Boost tops out").classList.contains("hidden"),"escalator boxes show for an escalator");
+    k.value="parlay"; k.dispatchEvent(new w.Event("change")); }
   const af=[...$("#pbview").querySelectorAll("form")].pop(); const ai=[...af.querySelectorAll("input")]; type(ai[0],"25"); 
   af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
   const nw=writes.filter(x=>/^Parlay_Boosts!A3:Z3$/.test(x.range)).pop(); console.log("NEW BOOST:",JSON.stringify(nw&&nw.values)); a.ok(nw,"boost added");
