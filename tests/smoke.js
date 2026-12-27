@@ -92,7 +92,12 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(!sets[2],"a third copy finds nothing once no legs can be shared (8 legs, 3 each)");
     { const esc=r=>({row:r,kind:"parlay",boost:10,nmin:3,nmax:3,step:5,cap:55,book:"Fanatics",bets:"both",sports:"",games:[],expMs:now+5e6});   // expires first
       const pl=w.pbAssign([esc(80),cp(90),cp(91)],L,now,false,[{row:1,result:"Win"}]), e=pl.get(80).legs.map(x=>x.sel), f=pl.get(90).legs.map(x=>x.sel);
-      a.ok(e.join()==="TeamH,TeamG,TeamF"&&f.join()==="TeamH,TeamG,TeamF","an escalator takes the best legs and doesn't block them for a flat boost: "+e+" / "+f);
+      const f9=pl.get(91).legs.map(x=>x.sel), both=f.concat(f9);
+      a.ok(e.join()==="TeamH,TeamG,TeamF"&&both.includes("TeamH")&&both.includes("TeamG"),"an escalator takes the best legs and doesn't block them for a flat boost: "+e+" / "+f+" / "+f9);
+      // smart sharing (Dec 27): the best legs go where they earn the most, not to the boost that expires first
+      const small=Object.assign(cp(95),{maxBet:5,expMs:now+4e6}), big=Object.assign(cp(96),{maxBet:100,expMs:now+9e6}), sp=w.pbAssign([small,big],L,now,false,[{row:1,result:"Win"}]);
+      const sb2=sp.get(96).legs.map(x=>x.sel).join(), ss2=sp.get(95).legs.map(x=>x.sel);
+      a.ok(sb2==="TeamH,TeamG,TeamF"&&!ss2.some(x=>/TeamH|TeamG|TeamF/.test(x)),"the $100 boost gets the best legs over the $5 one that expires first: "+sb2+" / "+ss2);
       const ow=[{row:6000,result:"Pending",market:"Parlay"}], lb={6000:[{matchup:"AwayH @ HomeH",market:"Moneyline",sel:"TeamH",result:""},{matchup:"AwayG @ HomeG",market:"Moneyline",sel:"TeamG",result:""},{matchup:"AwayF @ HomeF",market:"Moneyline",sel:"TeamF",result:""}]};
       const e2=w.pbAssign([esc(80)],L,now,false,ow,lb).get(80).legs.map(x=>x.sel).sort().join();
       a.ok(e2!=="TeamF,TeamG,TeamH"&&/TeamH|TeamG/.test(e2),"an escalator reuses open legs but never the exact same open bet: "+e2);

@@ -3034,14 +3034,16 @@ function pbLegsFor(b, legs, nowMs){ const sp=String(b.sports||"").toLowerCase().
 // and goes up to 55% at 12+ legs"): Parlay_Boosts W = step per leg (%), X = cap (%); C is the boost at the min leg count. Same rule as scan.py pb_boost_at.
 function pbEsc(b){ return b&&b.kind!=="single"&&b.step>0; }
 function pbBoostAt(b, n){ const base=b.boost||0; if(!pbEsc(b)) return base; const v=base+b.step*Math.max(0,n-(b.nmin||2)); return b.cap>0?Math.min(v,b.cap):v; }
-function pbCombos(pool, nmin, nmax, score, most){
+function pbCombos(pool, nmin, nmax, score, most, K){   // K: return the best K (by score) as a list instead of the best one
   const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
   const per={}, top=[]; Object.values(best).sort((a,b)=>b.fair*b.dec-a.fair*a.dec).forEach(x=>{ if(top.length>=16||(per[x.event]||0)>=2) return; per[x.event]=(per[x.event]||0)+1; top.push(x); });
-  let out=null; const pick=[];
-  const walk=(start,n)=>{ if(pick.length===n){ const ev=new Set(pick.map(x=>x.event)); if(ev.size<n) return; const r=score(pick); if(r&&(!out||r.score>out.score)) out=Object.assign({legs:pick.slice()},r); return; }
+  let out=null; const pick=[], list=[];
+  const walk=(start,n)=>{ if(pick.length===n){ const ev=new Set(pick.map(x=>x.event)); if(ev.size<n) return; const r=score(pick); if(!r) return;
+      if(K){ if(list.length<K||r.score>list[list.length-1].score){ list.push(Object.assign({legs:pick.slice()},r)); list.sort((a,b)=>b.score-a.score); if(list.length>K) list.pop(); } return; }
+      if(!out||r.score>out.score) out=Object.assign({legs:pick.slice()},r); return; }
     for(let i=start;i<top.length;i++){ if(pick.some(x=>x.event===top[i].event)) continue; pick.push(top[i]); walk(i+1,n); pick.pop(); } };
   for(let n=Math.max(1,nmin);n<=Math.min(nmax,most||6);n++) walk(0,n);
-  return out; }
+  return K?list:out; }
 // no repeat parlays (Dec 26 2026, Kyle: "I got 3 of the same boost ... could we have it review my open bets and determine a new suggestion so I
 // don't end up repeating the same parlays?"): a suggestion can't be the same bet as an open bet (its saved legs on Parlay_Legs) or as the pick for
 // another open boost; since Dec 26 (Kyle: "No shared legs") no leg at all may be shared with them. Open bets at every book count (Kyle: "review not just from that same book but all open bets"): parlays and boosted bets by
@@ -3071,11 +3073,32 @@ function pbExactOk(keys, avoid){ return !avoid.some(set=>set.size===keys.length&
 // straight bets (one leg: alert picks you logged, singles) don't block legs either (Dec 26 2026, Kyle: "If an alert tells me to bet a game, that game
 // should not be blocked as part of a parlay suggestion"); only the exact same bet is out
 function pbLegsOk(b, keys, avoid, all){ return !avoid||!avoid.length||(pbExactOk(all||keys,avoid.filter(x=>x.open))&&(pbEsc(b)||pbOverlapOk(keys,avoid.filter(x=>!x.free)))); }   // all: the whole bet's legs, when keys are only the new ones
-// each open boost's suggestion, soonest expiry first, each one kept apart from your open bets and the picks before it
-function pbAssign(boosts, legs, now, useSkips, ws, legsBy, escRows){ const openSets=pbOpenLegSets(ws,legsBy,escRows), avoid=openSets.slice(), out=new Map();
-  boosts.slice().sort((x,y)=>(x.expMs||Infinity)-(y.expMs||Infinity)||x.row-y.row).forEach(b=>{
-    const esc=pbEsc(b), best=pbPinned(b,legs,now)||pbBest(b,legs,now,useSkips?pbSkipSet(b):null,esc?openSets:avoid); out.set(b.row,best);
-    if(best&&!esc&&best.ev*100>=BARS.parlayMin) avoid.push(new Set(best.legs.map(pbLegKey))); });
+// each open boost's suggestion (Dec 27 2026, Kyle: "Can we make the suggestions smart enough where I enter all the boosts and it will suggest the
+// best +ev for the best boost?"): the flat boosts share out the legs so the picks together earn the most expected profit in dollars (EV x the
+// suggested bet), instead of the soonest-expiring boost taking the best legs first. Each flat boost looks at its best PB_CANDS bets; a search then
+// picks one (or none) per boost with no leg shared, best total first. A bet you swapped legs on keeps its legs. Escalators pick their own best EV.
+// A flat boost left out of the plan still shows its best bet from the legs that are left (under your bar, or nothing).
+const PB_CANDS=60;
+function pbValue(b, r){ const st=pbStake(r.ev,r.pay,b.maxBet); return st?r.ev*st:0; }
+function pbAssign(boosts, legs, now, useSkips, ws, legsBy, escRows){ const openSets=pbOpenLegSets(ws,legsBy,escRows), out=new Map(), taken=[], flat=[];
+  boosts.forEach(b=>{ const pin=pbPinned(b,legs,now);
+    if(pin){ out.set(b.row,pin); if(!pbEsc(b)&&pin.ev*100>=BARS.parlayMin) taken.push(new Set(pin.legs.map(pbLegKey))); }
+    else if(pbEsc(b)) out.set(b.row,pbBest(b,legs,now,useSkips?pbSkipSet(b):null,openSets));
+    else flat.push(b); });
+  const base=openSets.concat(taken);
+  const opts=flat.map(b=>({b, c:pbBest(b,legs,now,useSkips?pbSkipSet(b):null,base,PB_CANDS).filter(r=>r.ev*100>=BARS.parlayMin)
+      .map(r=>({r, keys:r.legs.map(pbLegKey), v:pbValue(b,r)})).filter(x=>x.v>0).sort((x,y)=>y.v-x.v)}))
+    .sort((x,y)=>((y.c[0]||{}).v||0)-((x.c[0]||{}).v||0)||x.b.row-y.b.row);
+  const rest=[]; for(let i=opts.length-1, t=0;i>=0;i--){ t+=(opts[i].c[0]||{}).v||0; rest[i]=t; }
+  let bestTot=-1, bestPick=null, nodes=0; const pick=[], used=new Set();
+  const walk=(i,tot)=>{ if(++nodes>400000) return; if(i===opts.length){ if(tot>bestTot+1e-9){ bestTot=tot; bestPick=pick.slice(); } return; }
+    if(tot+rest[i]<=bestTot+1e-9) return;
+    for(const x of opts[i].c){ if(tot+x.v+(rest[i+1]||0)<=bestTot+1e-9) break; if(x.keys.some(k=>used.has(k))) continue;
+      x.keys.forEach(k=>used.add(k)); pick.push(x); walk(i+1,tot+x.v); pick.pop(); x.keys.forEach(k=>used.delete(k)); }
+    pick.push(null); walk(i+1,tot); pick.pop(); };
+  walk(0,0);
+  const chosen=[]; opts.forEach((o,i)=>{ const x=bestPick&&bestPick[i]; if(x){ out.set(o.b.row,x.r); chosen.push(new Set(x.keys)); } });
+  opts.forEach((o,i)=>{ if(!(bestPick&&bestPick[i])) out.set(o.b.row,pbBest(o.b,legs,now,useSkips?pbSkipSet(o.b):null,base.concat(chosen))); });
   return out; }
 // one boost's price for a set of legs (null when the parlay is under the boost's minimum total odds)
 function pbScore(b, ls){ const tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null, pf=ls.reduce((t,x)=>t*x.fair,1), pd=ls.reduce((t,x)=>t*x.dec,1); if(tot&&pd<tot) return null;
@@ -3094,10 +3117,10 @@ function pbSwapFind(b, legs, nowMs, best, tapped, avoid){
   const ev=new Set(keep.map(x=>String(x.event))), pool=pbLegsFor(b,legs,nowMs).filter(x=>!ev.has(String(x.event))&&!no.has(pbLegKey(x)));
   const r=pbCombos(pool,k,k,ls=>{ if(!pbLegsOk(b,ls.map(pbLegKey),avoid,keep.concat(ls).map(pbLegKey))) return null; return pbScore(b,keep.concat(ls)); },k);
   return r?Object.assign({},r,{legs:keep.concat(r.legs)}):null; }
-function pbBest(b, legs, nowMs, skip, avoid){   // skip: leg sets (pbSig) skipped on Picks, left out so the next best use of the boost comes up; avoid: leg-key sets not to repeat
+function pbBest(b, legs, nowMs, skip, avoid, K){   // skip: leg sets (pbSig) skipped on Picks, left out so the next best use of the boost comes up; avoid: leg-key sets not to repeat
   const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2), nmax=single?1:Math.max(nmin,b.nmax||nmin), boost=(b.boost||0)/100, tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null;
   const no=new Set(pbNoLegs[pbSkipKey(b)]||[]), pool=pbLegsFor(b,legs,nowMs).filter(x=>!no.size||!no.has(pbLegKey(x)));
-  return pbCombos(pool,nmin,nmax,ls=>{ if(skip&&skip.has(pbSig(ls))) return null; if(!pbLegsOk(b,ls.map(pbLegKey),avoid)) return null; return pbScore(b,ls); }, pbEsc(b)?8:6); }
+  return pbCombos(pool,nmin,nmax,ls=>{ if(skip&&skip.has(pbSig(ls))) return null; if(!pbLegsOk(b,ls.map(pbLegKey),avoid)) return null; const r=pbScore(b,ls); if(r&&K) r.score=pbValue(b,r)||r.ev*1e-6; return r; }, pbEsc(b)?8:6, K); }
 // "15% boost at 4 legs · " on an escalator's bet, so the price shown is clear
 function pbBoostNote(b, best){ return pbEsc(b)&&best?(best.boostPct!=null?best.boostPct:pbBoostAt(b,best.legs.length))+"% boost at "+best.legs.length+" legs · ":""; }
 function pbStake(ev, pay, cap){ if(!(ev>0)||!(pay>1)) return null; const lim=Math.min(...[cap,maxBet].filter(x=>x>0)); let s=Math.min((bankroll||3500)*0.5*ev/(pay-1), lim);
