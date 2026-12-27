@@ -66,6 +66,15 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.deepStrictEqual(cardLegs,legTxt,"Boost tab shows the legs picked on Picks"); a.ok(card.querySelector(".ok").textContent===okTxt,"same price and EV");
     const want=(okTxt.match(/boosted ([+-]\d+)/)||[])[1]; a.ok(want&&Number(fm.querySelector("input").value)===Number(want),"form odds = the picked bet's boosted odds");
     click([...fm.querySelectorAll("button")].find(b=>b.textContent==="Cancel")); await sleep(30); click($("#t-picks")); await sleep(30); }
+  { // swap one leg (Dec 26 2026): tap a leg on a boost bet card, Find new leg keeps the others and replaces only that one; the card keeps the swap
+    const card=()=>bp().find(c=>/30% parlay boost/.test(c.textContent)), legsOf=c=>[...c.querySelectorAll(".pbleg")].map(x=>x.textContent);
+    const before=legsOf(card()); a.ok(before.length>=2,"tappable legs on the boost card: "+before.length);
+    click(card().querySelectorAll(".pbleg")[0]); await sleep(20);
+    const go=[...card().querySelectorAll("button")].find(b=>/^Find new leg/.test(b.textContent)); a.ok(go,"Find new leg button after a tap");
+    click(go); await sleep(40); const after=legsOf(card()); console.log("SWAP:",JSON.stringify(before),"->",JSON.stringify(after), card().querySelector(".mu:last-child")&&card().textContent.slice(-120));
+    if(after.length){ a.ok(after.length===before.length&&!after.includes(before[0])&&before.slice(1).every(x=>after.includes(x)),"only the tapped leg changed"); }
+    else a.ok(/No other leg fits/.test(card().textContent),"says when no other leg fits");
+    w.pbSwapsReset(); w.renderPicks(); await sleep(20); }
   { // escalating boost: 10% at 3 legs, +5% a leg, up to 55%; each leg count priced at its own boost
     const eb={kind:"parlay",boost:10,nmin:3,nmax:12,step:5,cap:55,book:"Caesars",bets:"both",sports:"",games:[]};
     a.ok(w.pbBoostAt(eb,3)===10&&w.pbBoostAt(eb,4)===15&&w.pbBoostAt(eb,12)===55&&w.pbBoostAt(eb,14)===55&&w.pbBoostAt({...eb,step:null},5)===10,"escalator boost by leg count");
@@ -78,8 +87,9 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     const cp=r=>({row:r,kind:"parlay",boost:20,nmin:3,nmax:3,book:"Fanatics",bets:"both",sports:"",games:[],expMs:now+9e6});
     const plan=w.pbAssign([cp(90),cp(91),cp(92)],L,now,false,[{row:1,result:"Win"}]), sets=[90,91,92].map(r=>plan.get(r)).map(b=>b&&b.legs.map(x=>x.sel));
     console.log("COPIES:",JSON.stringify(sets));
-    a.ok(sets.every(x=>x&&x.length===3),"each copy gets a parlay");
-    for(let i=0;i<3;i++) for(let j=i+1;j<3;j++) a.ok(sets[i].filter(x=>sets[j].includes(x)).length<=1,"copies share at most 1 leg");
+    a.ok(sets[0]&&sets[1]&&sets[0].length===3&&sets[1].length===3,"first two copies get a parlay");
+    for(let i=0;i<2;i++) for(let j=i+1;j<2;j++) a.ok(sets[i].filter(x=>sets[j].includes(x)).length===0,"copies share no legs");
+    a.ok(!sets[2],"a third copy finds nothing once no legs can be shared (8 legs, 3 each)");
     const ow=[{row:5000,result:"Pending",market:"Moneyline",matchup:"AwayH @ HomeH",sel:"TeamH",book:"BetMGM"}];   // an open single at another book
     const sb={row:93,kind:"single",boost:30,nmin:1,nmax:1,book:"Fanatics",bets:"both",sports:"",games:[],expMs:now+9e6};
     const one=w.pbAssign([sb],L,now,false,ow).get(93); a.ok(one&&one.legs[0].sel!=="TeamH","an open bet at another book isn't suggested again: "+(one&&one.legs[0].sel));
