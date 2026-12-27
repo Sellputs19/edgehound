@@ -344,7 +344,16 @@ let MARKETS = ["Moneyline","Spread","Total","Parlay","Prop","Other"];
 function parseSettings(v){
   const col=(i,head)=>{ const out=[]; let on=false, done=false; (v||[]).forEach(r=>{ if(done) return; const t=r&&r[i]!=null?String(r[i]).trim():""; if(!on){ if(t===head) on=true; return; } if(!t){ done=true; return; } if(!out.includes(t)) out.push(t); }); return out; };   // a list ends at its first blank cell (notes below it aren't items)
   const kv={}; (v||[]).forEach(r=>{ const k=r&&r[12]!=null?String(r[12]).trim().toLowerCase():""; if(k) kv[k]=r[13]==null?"":String(r[13]).trim(); });
-  return {books:col(0,"Book"), sports:col(6,"Sport / league"), markets:col(8,"Bet type"), bars:parseBars(kv)};
+  return {books:col(0,"Book"), sports:col(6,"Sport / league"), markets:col(8,"Bet type"), bars:parseBars(kv), lim:parseLim(kv)};
+}
+// ---- own-money cap on the weekly transfer plan (Dec 27 2026, Kyle: "Set the $5,000 cap"): put-ins come first from what the plan takes out,
+// then from betting money already in the bank (Settings N26), then new money only up to the cap minus own money in (Settings N30-N32).
+// When that isn't enough, the books that run out first get it first. null = no cap rows on Settings (plan as before).
+let PLAN_LIM=null;
+function parseLim(kv){
+  const cap=num(kv["max own money in ($)"]); if(cap==null) return null;
+  const bank=num(kv["betting money in your bank ($, worked out)"]), own=num(kv["own money in now ($, worked out)"]), room=num(kv["new money the plan may ask you for ($, worked out)"]);
+  return {cap, bank:Math.max(0,bank||0), own, room:room!=null?Math.max(0,room):(own!=null?Math.max(0,cap-own):0)};
 }
 // ---- alert edge bars (Dec 24 2026, Kyle: "Do all of them" after the improvements review): the same numbers the scan uses (Settings M15:N21,
 // scan.py alert_min_ev). Every pick needs 2% for an alert; spreads and totals 2.5%; NBA 3%; FanDuel and DraftKings 5%; the highest bar that applies wins.
@@ -357,7 +366,7 @@ function parseBars(kv){
 function barNeed(p){ let b=Math.max(BARS.base,1.5); if(p.market==="Spread"||p.market==="Total") b=Math.max(b,BARS.st); if(BARS.sports.includes(String(p.sport||"").toLowerCase())) b=Math.max(b,BARS.sportMin);
   if(BARS.books.includes(bookKey(p.book))) b=Math.max(b,BARS.bookMin); return b; }
 function barOk(p){ return p.edge!=null&&p.edge>=barNeed(p)-1e-9; }
-function applySettings(st){ if(!st) return; if(st.books.length) BOOKS=st.books; if(st.sports.length) SPORTS=st.sports; if(st.markets.length) MARKETS=st.markets; if(st.bars) BARS=st.bars; }
+function applySettings(st){ if(!st) return; if(st.books.length) BOOKS=st.books; if(st.sports.length) SPORTS=st.sports; if(st.markets.length) MARKETS=st.markets; if(st.bars) BARS=st.bars; PLAN_LIM=st.lim||null; }
 
 function num(x){ if(x===""||x==null) return null; const n=Number(String(x).replace(/[$,%\s]/g,"")); return isFinite(n)?n:null; }
 function wagerBook(b){ b=String(b||"").trim(); const m=BOOKS.find(x=>x.toLowerCase()===b.toLowerCase()); return m||b; }
@@ -2406,8 +2415,17 @@ function transferPlan(d){
     if(move>=PLAN_MIN) ins.push({book:m.book, amt:5*Math.ceil(move/5), days, cash});
     else if(-move>=PLAN_MIN){ const amt=5*Math.floor(Math.min(-move,cash)/5); if(amt>=PLAN_MIN) outs.push({book:m.book, amt, days, cash, later:-move>cash+5?Math.round(-move-amt):0}); } });
   ins.sort((a,b)=>(a.days==null?99:a.days)-(b.days==null?99:b.days)||b.amt-a.amt); outs.sort((a,b)=>b.amt-a.amt);
-  const tin=ins.reduce((t,x)=>t+x.amt,0), tout=outs.reduce((t,x)=>t+x.amt,0);
-  return {ins,outs,tin,tout,fromBank:Math.max(0,tin-tout),toBank:Math.max(0,tout-tin)};
+  const tout=outs.reduce((t,x)=>t+x.amt,0), want=ins.reduce((t,x)=>t+x.amt,0), lim=PLAN_LIM;
+  let capped=null;
+  if(lim&&want-tout>lim.bank+lim.room+0.5){   // more than the bank pot plus the room under the cap: share what there is, first-to-run-out first
+    let left=5*Math.floor((tout+lim.bank+lim.room)/5); const keep=[];
+    ins.forEach(x=>{ const a=Math.min(x.amt,left); if(a>=5){ keep.push(Object.assign({},x,{amt:a,short:x.amt-a})); left-=a; } else if(x.amt>0) keep.push(Object.assign({},x,{amt:0,short:x.amt})); });
+    const got=keep.filter(x=>x.amt>0); capped={want, short:keep.reduce((t,x)=>t+x.short,0), cap:lim.cap, bank:lim.bank, room:lim.room, left:keep.filter(x=>!x.amt).map(x=>x.book)};
+    ins.length=0; got.forEach(x=>ins.push(x));
+  }
+  const tin=ins.reduce((t,x)=>t+x.amt,0), need=Math.max(0,tin-tout);
+  return {ins,outs,tin,tout,fromBank:need,toBank:Math.max(0,tout-tin),capped,
+    fromPot:lim?Math.min(need,lim.bank):need, fromYou:lim?Math.max(0,need-lim.bank):0};
 }
 function usd0(n){ return "$"+Math.round(n).toLocaleString("en-US"); }
 function planView(box, m){
@@ -2419,6 +2437,8 @@ function planView(box, m){
   tile(usd0(p.tout),"Take out"); tile(usd0(p.tin),"Put in");
   tile(usd0(p.fromBank||p.toBank), p.fromBank?"Add from your bank":p.toBank?"Left over for your bank":"From your bank");
   fitTiles(tiles); box.append(tiles);
+  if(p.fromBank&&PLAN_LIM) box.append(el("p","sub",p.fromYou>0?usd0(p.fromPot)+" of that is betting money already in your bank and "+usd0(p.fromYou)+" is new money of your own (your own money in goes to "+usd0((PLAN_LIM.own||0)+p.fromYou)+" of your "+usd0(PLAN_LIM.cap)+" cap).":"All of it is betting money already in your bank, so your own money in stays the same."));
+  if(p.capped) box.append(el("p","rulenote","Capped: the books wanted "+usd0(p.capped.want)+" put in, but the plan only uses what it takes out, your bank's betting money ("+usd0(p.capped.bank)+") and new money up to your "+usd0(p.capped.cap)+" cap ("+usd0(p.capped.room)+" left). The books that run out first get it first; "+usd0(p.capped.short)+" stays short"+(p.capped.left.length?" ("+p.capped.left.join(", ")+" get nothing this week)":"")+", so bets there run smaller until wins refill it."));
   const cols=[["Book","book"],["Amount","amt"],["Note","note"]];
   if(p.outs.length){ box.append(el("p","sub","1. Take out")); box.append(tableOf(p.outs.map(x=>({book:x.book, amt:usd0(x.amt), note:x.later?"about $"+x.later+" more after open bets settle":(num(x.days)==null?"no picks here now":"")})),cols)); }
   if(p.ins.length){ box.append(el("p","sub",(p.outs.length?"2. ":"")+"Put in (the book that runs out first is on top)")); box.append(tableOf(p.ins.map(x=>({book:x.book, amt:usd0(x.amt), note:x.days!=null?"cash covers "+x.days+(x.days===1?" day":" days")+" of bets"+(x.days<3?", low":""):""})),cols)); }
