@@ -14,6 +14,9 @@
  *   and report how that run is going. It needs a GitHub token in Script Properties (EH_GITHUB_TOKEN) that can only
  *   start and read Actions runs on Sellputs19/betting-models. The token never leaves this script.
  *   It won't start a scan while another scan is running, or within 10 minutes of the last one it started.
+ * - Version 4 (Dec 28 2026, review 2): it only touches the tabs EdgeHound uses (EH_TABS below; add one without a code change with a
+ *   Script Property EH_EXTRA_TABS, comma separated), only writes formulas to Wagers column X and Price_Check column O, and refuses
+ *   very large reads or writes. A leaked key can then do much less, and a bad range from the app can't spill across the sheet.
  *
  * Setup: see README.md in the EdgeHound repo.
  */
@@ -38,7 +41,15 @@ function edgehoundNewKey() {
   edgehoundSetup();
 }
 
-const EH_VERSION = 3;
+const EH_VERSION = 4;
+// Every tab EdgeHound reads or writes (from the app's code, Dec 28 2026). A request for any other tab is refused with its name, so a
+// new tab shows up as a clear error; add it here or in the EH_EXTRA_TABS Script Property.
+const EH_TABS = ['Wagers', 'Skips', 'Price_Check', 'Sharp_Scan', 'Parlay_Legs', 'Parlay_Boosts', 'Book_Limits', 'SGP_Games',
+  'Props_Lines', 'Pinnacle_Lines', 'Edge_Life', 'Edge', 'App_Errors', 'Upcoming_Games', 'Settings', 'Schedule', 'Dashboard', 'Calc',
+  'Bonus_Bets', 'Bankroll & Cashflow', 'Push_Subs'];   // Push_Subs: phone alert sign-ups (eh.js)
+const EH_FORMULA_COLS = { 'Wagers': ['X'], 'Price_Check': ['O'] };   // the only places the app writes formulas
+const EH_MAX_READ_CELLS = 200000;    // all of Wagers (A1:AG5000) is about 165,000 cells
+const EH_MAX_WRITE_CELLS = 2000;     // one change writes a few dozen cells; a batch of transfers a few hundred
 
 // ---- Run a scan now (version 3) ----
 const EH_REPO = 'Sellputs19/betting-models';
@@ -143,25 +154,27 @@ function doPost(e) {
     if (req.tool === 'scan_status') return out_(scanStatus_(inp.since));
 
     if (req.tool === 'get_values') {
-      return out_({ values: trim_(ss.getRange(String(inp.range || '')).getDisplayValues()) });
+      const a1 = String(inp.range || '');
+      return out_({ values: trim_(guard_(a1, ss.getRange(a1), 'read').getDisplayValues()) });
     }
     if (req.tool === 'batch_get') {
       const ranges = Array.isArray(inp.ranges) ? inp.ranges.slice(0, 40) : [];
       return out_({
         valueRanges: ranges.map(function (r) {
-          try { return { values: trim_(ss.getRange(String(r)).getDisplayValues()) }; }
+          try { return { values: trim_(guard_(String(r), ss.getRange(String(r)), 'read').getDisplayValues()) }; }
           catch (err) { return { error: String((err && err.message) || err) }; }
         })
       });
     }
     if (req.tool === 'update_values' || req.tool === 'update_formulas') {
-      const range = ss.getRange(String(inp.range || ''));
+      const a1 = String(inp.range || '');
+      const range = ss.getRange(a1);
       const rows = req.tool === 'update_values' ? inp.values : inp.formulas;
       if (!Array.isArray(rows) || !rows.length || !rows.every(Array.isArray)) return out_({ error: 'nothing to write.' });
       const w = Math.max.apply(null, rows.map(function (r) { return r.length; }));
       if (!w || rows.length > range.getNumRows() || w > range.getNumColumns()) return out_({ error: "the values don't fit the range." });
       const grid = rows.map(function (r) { return r.concat(Array(w - r.length).fill('')); });
-      const target = range.offset(0, 0, grid.length, w);
+      const target = guard_(a1, range.offset(0, 0, grid.length, w), req.tool === 'update_values' ? 'write' : 'formula');
       return out_(locked_(function () {
         if (req.tool === 'update_values') target.setValues(grid); else target.setFormulas(grid);
         SpreadsheetApp.flush();
@@ -174,7 +187,9 @@ function doPost(e) {
   }
 }
 
-// one writer at a time: the phone, the tablet and this script's own writes wait their turn (up to 25 seconds)
+// one writer at a time among the calls that come through this script: the phone, the tablet and this script's own writes wait their
+// turn (up to 25 seconds). The scan's own sheet writes (Python on GitHub) don't take this lock; they wait for each other through one
+// GitHub Actions concurrency group instead (review 2, Dec 28 2026), and the app's row writes check the row first (rowChecks / find).
 function locked_(fn) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) return { error: 'the sheet is busy with another save. Try again in a moment.', code: 'busy' };
@@ -203,6 +218,7 @@ function tx_(ss, inp) {
     if (seen) return { row: seen.row, found: seen.found, back: seen.back || [], again: true };
   }
   if (inp.ensure && inp.ensure.sheet && !ss.getSheetByName(String(inp.ensure.sheet))) {
+    guard_("'" + String(inp.ensure.sheet).replace(/'/g, "''") + "'!A1", ss.getRange('A1'), 'read');   // only an EdgeHound tab can be made
     const sh = ss.insertSheet(String(inp.ensure.sheet));
     if (Array.isArray(inp.ensure.header) && inp.ensure.header.length) sh.getRange(1, 1, 1, inp.ensure.header.length).setValues([inp.ensure.header.map(String)]).setFontWeight('bold');
     (Array.isArray(inp.ensure.dateCols) ? inp.ensure.dateCols : []).forEach(function (c) {
@@ -213,14 +229,14 @@ function tx_(ss, inp) {
   let r = null, rEnd = null, f = null;
   if (inp.append) {
     const a = inp.append, first = Number(a.first) || 1, n = Math.max(1, Number(a.rows) || 1);
-    const vals = ss.getRange(String(a.range)).getDisplayValues();
+    const vals = guard_(String(a.range), ss.getRange(String(a.range)), 'read').getDisplayValues();
     let last = first - 1;
     vals.forEach(function (row, i) { if (row.some(function (c) { return String(c).trim() !== ''; })) last = first + i; });
     r = last + 1; rEnd = r + n - 1;
     if (a.max && rEnd > Number(a.max)) return { error: a.full || 'that tab is full.', code: 'full' };
   }
   if (inp.find) {
-    const fd = inp.find, first = Number(fd.first) || 1, vals = ss.getRange(String(fd.range)).getDisplayValues();
+    const fd = inp.find, first = Number(fd.first) || 1, vals = guard_(String(fd.range), ss.getRange(String(fd.range)), 'read').getDisplayValues();
     const match = Array.isArray(fd.match) ? fd.match : [];
     for (let i = 0; i < vals.length; i++) {
       if (match.every(function (m) { return String(vals[i][m[0]] == null ? '' : vals[i][m[0]]) === String(m[1]); })) { f = first + i; break; }
@@ -234,7 +250,7 @@ function tx_(ss, inp) {
   for (let i = 0; i < checks.length; i++) {
     const c = checks[i];
     if (needs(c.range)) return { error: 'that change has a step it can\'t place.', code: 'check' };
-    const v = ss.getRange(fill(c.range)).getDisplayValues();
+    const v = guard_(fill(c.range), ss.getRange(fill(c.range)), 'read').getDisplayValues();
     const got = String((v[0] || [])[Number(c.col) || 0] == null ? '' : (v[0] || [])[Number(c.col) || 0]).trim();
     if ((c.is || []).map(String).indexOf(got) < 0) return { error: c.msg || 'the sheet changed since this page loaded. Tap Refresh.', code: 'check' };
   }
@@ -248,14 +264,14 @@ function tx_(ss, inp) {
     const wd = Math.max.apply(null, rows.map(function (x) { return x.length; }));
     if (!wd || rows.length > range.getNumRows() || wd > range.getNumColumns()) return { error: "the values don't fit the range." };
     const grid = rows.map(function (x) { return x.map(function (c) { return isF && typeof c === 'string' ? fill(c) : c; }).concat(Array(wd - x.length).fill('')); });
-    plan.push({ target: range.offset(0, 0, grid.length, wd), grid: grid, isF: isF });
+    plan.push({ target: guard_(fill(w.range), range.offset(0, 0, grid.length, wd), isF ? 'formula' : 'write'), grid: grid, isF: isF });
   }
   // every check passed and every step fits: now write them all
   plan.forEach(function (p) { if (p.isF) p.target.setFormulas(p.grid); else p.target.setValues(p.grid); });
   SpreadsheetApp.flush();
   const back = (Array.isArray(inp.readBack) ? inp.readBack : []).map(function (rg) {
     if (needs(rg)) return [];
-    try { return trim_(ss.getRange(fill(rg)).getDisplayValues()); } catch (err) { return []; }
+    try { return trim_(guard_(fill(rg), ss.getRange(fill(rg)), 'read').getDisplayValues()); } catch (err) { return []; }
   });
   if (id) {
     done.push({ id: id, row: r, found: f, back: JSON.stringify(back).length < 1500 ? back : [] });
@@ -263,6 +279,40 @@ function tx_(ss, inp) {
     props.setProperty('EH_TX_DONE', JSON.stringify(done));
   }
   return { row: r, found: f, back: back };
+}
+
+// the tab an A1 range names ('Bankroll & Cashflow'!A1:D9 or Wagers!A1); '' when it names none
+function tabOf_(a1) {
+  const t = String(a1 || '').trim();
+  if (t.charAt(0) === "'") {
+    const m = t.match(/^'((?:[^']|'')+)'!/);
+    return m ? m[1].replace(/''/g, "'") : '';
+  }
+  const i = t.indexOf('!');
+  return i > 0 ? t.slice(0, i) : '';
+}
+
+// throws (with the tab's name) unless the range is on an EdgeHound tab, within the size limit, and, for formulas, in an allowed column
+function guard_(a1, range, kind) {
+  const tab = tabOf_(a1);
+  let extra = [];
+  try { extra = String(PropertiesService.getScriptProperties().getProperty('EH_EXTRA_TABS') || '').split(',').map(function (x) { return x.trim(); }).filter(String); } catch (err) { extra = []; }
+  if (!tab || EH_TABS.concat(extra).indexOf(tab) < 0) throw new Error("EdgeHound isn't set up to use the tab '" + (tab || a1) + "'.");
+  const cells = range.getNumRows() * range.getNumColumns();
+  if (kind === 'read' && cells > EH_MAX_READ_CELLS) throw new Error('that read is too big (' + cells + ' cells).');
+  if (kind !== 'read' && cells > EH_MAX_WRITE_CELLS) throw new Error('that write is too big (' + cells + ' cells).');
+  if (kind === 'formula') {
+    const cols = EH_FORMULA_COLS[tab] || [];
+    const first = columnLetter_(range.getColumn()), last = columnLetter_(range.getLastColumn());
+    if (first !== last || cols.indexOf(first) < 0) throw new Error("EdgeHound doesn't write formulas to " + tab + ' column ' + first + '.');
+  }
+  return range;
+}
+
+function columnLetter_(n) {
+  let s = '';
+  while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
 }
 
 // same shape as the Google Sheets API: no empty cells at the end of a row, no empty rows at the end
