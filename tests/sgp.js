@@ -111,8 +111,8 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(nm&&!nm.classList.contains("hidden")&&mx&&!mx.classList.contains("hidden"),"SGP shows legs needed and most legs");
     a.strictEqual(nm.querySelector("input").value,"2","SGP legs default 2");
     type([...af.querySelectorAll("label")].find(l=>/Boost \(%\)/.test(l.textContent)).querySelector("input"),"30");
-    type(nm.querySelector("input"),"3"); af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(50);
-    a.ok(/only as a 2-leg pair/.test(af.textContent),"3-leg SGP refused with a reason"); type(nm.querySelector("input"),"2"); }
+    type(nm.querySelector("input"),"5"); af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(50);
+    a.ok(/2 to 4 legs from one game/.test(af.textContent),"5-leg SGP refused with a reason"); type(nm.querySelector("input"),"2"); }
   type([...af.querySelectorAll("label")].find(l=>/Boost \(%\)/.test(l.textContent)).querySelector("input"),"30");
   af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
   const nw=writes.slice(n0).find(x=>/^Parlay_Boosts!A\d+:Z\d+$/.test(x.range)); console.log("NEW:",JSON.stringify(nw&&nw.values));
@@ -129,7 +129,13 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(x2&&x2.values[0][18]==="SGPx"&&x2.values[0][3]===3&&x2.values[0][4]===5,"SGPx boost saved with 3-5 legs"); }
   { // an SGP boost needing 3+ legs says why it has no pick; an SGPx with a range picks its best leg count
     const r3=w.parsePB([["x","DraftKings","30","3","3","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGP","Props"]])[0];
-    a.strictEqual(w.pbBest(r3,w.pbAllLegs(),Date.now()),null,"3-leg SGP: no pick"); a.ok(/Only a 2-leg pair can be priced/.test(w.pbGameWhy(r3,w.pbAllLegs())),"3-leg SGP reason");
+    const b3=w.pbBest(r3,w.pbAllLegs(),Date.now()); console.log("3-LEG SGP:",b3&&b3.legs.map(x=>x.player+" "+x.market+" "+x.team).join(" | "),b3&&b3.ev);
+    a.ok(b3&&b3.legs.length===3&&new Set(b3.legs.map(x=>x.event)).size===1,"3-leg SGP from one game");
+    for(let i=0;i<3;i++) for(let j=i+1;j<3;j++){ const x=b3.legs[i], y=b3.legs[j]; if(x.team===y.team) a.ok([x.market,y.market].filter(m=>/^Pass/.test(m)).length===1,"teammates only QB + his receiver"); }
+    const two=w.pbSgpScore(r3,b3.legs.slice(0,2)), three=w.pbSgpScore(r3,b3.legs); a.ok(Math.abs(three.pf-b3.legs.reduce((t,x)=>t*w.pbFair(x),1)*0.9)<1e-9,"3 legs: 10% cut");
+    a.ok(w.pbSgpCut(b3.legs.slice(0,2))===0.05,"2 legs: 5% cut");
+    const r5=w.parsePB([["x","DraftKings","30","5","5","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGP","Props"]])[0];
+    a.strictEqual(w.pbBest(r5,w.pbAllLegs(),Date.now()),null,"5-leg SGP: no pick"); a.ok(/Up to 4 can be priced/.test(w.pbGameWhy(r5,w.pbAllLegs())),"5-leg SGP reason");
     const rx=w.parsePB([["x","DraftKings","30","3","5","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGPx","Both"]])[0], bx=w.pbBest(rx,w.pbAllLegs(),Date.now());
     console.log("SGPx 3-5 legs:",bx&&bx.legs.length); a.ok(bx&&bx.legs.length>=3&&bx.legs.length<=5,"SGPx picks within 3-5 legs"); }
   a.ok(nw&&nw.values[0][18]==="SGP"&&nw.values[0][3]===2&&nw.values[0][4]===""&&nw.values[0][19]==="Props","SGP boost saved");

@@ -3270,21 +3270,36 @@ function pbSgpPrice(b, pf, pdBook){ const bp=b.boost||0, pay=1+(pdBook-1)*(1+bp/
   if(b.maxWin>0&&bp>0&&pdBook>1){ capAt=b.maxWin/((pdBook-1)*bp/100); const st=pbSgpStake(ev,pay,b.maxBet); capped=!!(st&&st>capAt); }
   return {score:ev, ev, pd:pdBook, pay, pf, boostPct:bp, capped, capAt, guess:true}; }
 function pbSgpScore(b, ls){ const tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null, pd=ls.reduce((t,x)=>t*x.dec,1); if(tot&&pd<tot) return null;
-  return pbSgpPrice(b, ls.reduce((t,x)=>t*pbFair(x),1)*(1-PB_SGP_CUT), pd); }
+  return pbSgpPrice(b, ls.reduce((t,x)=>t*pbFair(x),1)*(1-pbSgpCut(ls)), pd); }
 // the best pair (or with K, the best K by expected profit, for the plan that shares legs out across boosts); avoid works as in pbBest: no leg
 // shared with an open bet or another boost's pick (straight and escalator bets don't block), and never the exact same bet as an open one
+// 3-4 legs from one game (Dec 28 2026, Kyle: his FanDuel SGP boost "requires at least 3 legs"): two teams means some legs share a team, so
+// teammates are allowed only where their legs win together (then multiplying their chances understates the real chance, the safe side):
+// NFL a quarterback's passing with his own receiver's receptions or receiving yards, NBA an assists leg with a teammate's points or threes,
+// both Over or both Under. Every other pair must pass the low-link rule. The safety cut grows 5% per extra leg (pbSgpCut), and the card says
+// the estimate is rougher.
+const PB_SGP_MOST=4;
+function pbMateLink(a, c){ if(!a.team||a.team!==c.team||String(a.event)!==String(c.event)||pbNorm(a.player)===pbNorm(c.player)||a.side!==c.side) return false;
+  const m=[a.market,c.market];
+  if(a.sport==="nfl") return m.filter(x=>PB_SGP_PASS.includes(x)).length===1&&m.some(x=>x==="Receptions"||x==="Rec Yds");
+  return m.filter(x=>x==="Assists").length===1&&m.some(x=>x==="Points"||x==="Threes"); }
+function pbSgpPairOk(a, c, n){ return pbLowLink(a,c)||(n>2&&pbMateLink(a,c)); }
+function pbSgpCut(ls){ const g={}; let most=0; ls.forEach(x=>{ g[x.event]=(g[x.event]||0)+1; most=Math.max(most,g[x.event]); }); return Math.min(0.5,PB_SGP_CUT*Math.max(1,most-1)); }
 function pbSgpBest(b, legs, nowMs, skip, avoid, K){
   if(pbSgpX(b)) return pbSgpxBest(b,legs,nowMs,skip,avoid,K);
-  if(Math.max(2,b.nmin||2)>2) return K?[]:null;   // 3+ legs from one game can't be priced by the low-link rule (pbGameWhy says so)
-  const no=new Set(pbNoLegs[pbSkipKey(b)]||[]), A=avoid||[], block=new Set(), same=[], useSkip=skip&&skip.size;
-  A.forEach(st=>{ if(!st.free) st.forEach(k=>block.add(k)); if(st.open&&st.size===2) same.push(st); });
+  const nmin=Math.max(2,b.nmin||2), nmax=Math.min(PB_SGP_MOST,Math.max(nmin,b.nmax||nmin)); if(nmin>nmax) return K?[]:null;
+  const no=new Set(pbNoLegs[pbSkipKey(b)]||[]), A=avoid||[], block=new Set(), bySize={}, useSkip=skip&&skip.size;
+  A.forEach(st=>{ if(!st.free) st.forEach(k=>block.add(k)); if(st.open) (bySize[st.size]||(bySize[st.size]=[])).push(st); });
   const byEv={}; pbLegsFor(b,legs,nowMs).forEach(x=>{ if(!x.prop||!x.team||!(x.fair>=PB_SGP_FAIR[0]&&x.fair<=PB_SGP_FAIR[1])||!pbSgpLeg(x)) return;
     const k=pbLegKey(x); if(no.has(k)||block.has(k)) return; (byEv[x.event]||(byEv[x.event]=[])).push(x); });
   let best=null; const list=[];
-  Object.values(byEv).forEach(ls=>{ for(let i=0;i<ls.length;i++) for(let j=i+1;j<ls.length;j++){ const a=ls[i], c=ls[j]; if(!pbLowLink(a,c)) continue; const pair=[a,c];
-      if(useSkip&&skip.has(pbSig(pair))) continue; if(same.length){ const ks=pair.map(pbLegKey); if(same.some(st=>ks.every(k=>st.has(k)))) continue; }
-      const r=pbSgpScore(b,pair); if(!r) continue; const o=Object.assign({legs:pair},r);
-      if(K){ o.score=pbValue(b,o)||o.ev*1e-6; list.push(o); } else if(!best||o.ev>best.ev) best=o; } });
+  const take=set=>{ if(useSkip&&skip.has(pbSig(set))) return; const ks=set.map(pbLegKey), same=bySize[ks.length]; if(same&&same.some(st=>ks.every(k=>st.has(k)))) return;
+    const r=pbSgpScore(b,set); if(!r) return; const o=Object.assign({legs:set.slice()},r);
+    if(K){ o.score=pbValue(b,o)||o.ev*1e-6; list.push(o); } else if(!best||o.ev>best.ev) best=o; };
+  Object.values(byEv).forEach(all=>{ const ls=all.slice().sort((x,y)=>pbFair(y)*y.dec-pbFair(x)*x.dec).slice(0,nmax>2?18:all.length), pick=[];
+    for(let n=nmin;n<=nmax;n++){ const walk=start=>{ if(pick.length===n){ take(pick); return; }
+        for(let i=start;i<ls.length;i++){ const x=ls[i]; if(pick.some(y=>!pbSgpPairOk(x,y,n))) continue; pick.push(x); walk(i+1); pick.pop(); } };
+      walk(0); } });
   if(K){ list.sort((x,y)=>y.score-x.score); return list.slice(0,K); }
   return best; }
 // SGPx: the best few pairs (by the pair's own value), each with the best other-game legs from pbCombos
@@ -3305,7 +3320,7 @@ function pbSgpxBest(b, legs, nowMs, skip, avoid, K){
   if(K){ list.sort((x,y)=>y.score-x.score); return list.slice(0,K); }
   return best; }
 // "Est. SGP +350 (legs multiplied), " before the boosted price; "Parlay +350, " for other parlays
-function pbParText(b, best){ return pbSgp(b)?"Est. "+(pbSgpX(b)?"SGPx ":"SGP ")+amer(decToAmer(best.pd))+" (its legs multiplied; the book may show less), ":best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":""; }
+function pbParText(b, best){ return pbSgp(b)?"Est. "+(pbSgpX(b)?"SGPx ":"SGP ")+amer(decToAmer(best.pd))+(!pbSgpX(b)&&best.legs.length>2?" (its legs multiplied; a rougher estimate with "+best.legs.length+" legs from one game, and the book will likely show less), ":" (its legs multiplied; the book may show less), "):best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":""; }
 function pbBetWord(b){ return pbSgp(b)?" · smaller bet $":" · bet $"; }
 function pbCombos(pool, nmin, nmax, score, most, K){   // K: return the best K (by score) as a list instead of the best one
   const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
@@ -3475,11 +3490,11 @@ function pbGameList(nowMs){ const m=new Map();
 function pbGamesText(b){ return b.gameNames||(b.games.length===1?"1 game":b.games.length+" games"); }
 // why a game-limited boost has no bet: a parlay needs legs from 2+ games; a game outside the scan's 24-hour window has no prices yet
 function pbGameWhy(b, legs){
-  if(pbSgp(b)&&!pbSgpX(b)&&(b.nmin||2)>2) return "This boost needs "+b.nmin+"+ legs from one game. Only a 2-leg pair can be priced (more legs from one game move together), so nothing is suggested. Edit it to 2 legs if the book allows, or make it an SGPx boost.";
+  if(pbSgp(b)&&!pbSgpX(b)&&(b.nmin||2)>PB_SGP_MOST) return "This boost needs "+b.nmin+"+ legs from one game. Up to "+PB_SGP_MOST+" can be priced, so nothing is suggested. Edit it, or make it an SGPx boost.";
   if(pbSgp(b)){ const g=b.games&&b.games.length?new Set(b.games):null, mine=legs.filter(x=>x.prop&&bookKey(x.book)===bookKey(b.book)&&(!g||g.has(String(x.event))));
     if(pbSgpX(b)&&mine.length) return "Nothing fits right now: an SGPx needs a low-link prop pair from one game plus "+Math.max(1,(b.nmin||3)-2)+"+ legs from other games at "+b.book+". The next scan checks again.";
     if(!mine.length) return "No player props at "+b.book+(g?" for "+pbGamesText(b):"")+" are loaded right now. Scans add them for NBA and NFL games starting within 6 hours (NBA props show for about 100 minutes after a scan, NFL for 4 hours; Run a scan now brings them back sooner).";
-    return "No pair at "+b.book+" fits right now (two players on opposite teams, an Assists leg with a Points, Rebounds or Threes leg, both Over or both Under). The next scan checks again."; }
+    return "No "+((b.nmin||2)>2?b.nmin+"-leg set":"pair")+" at "+b.book+" fits right now (players on opposite teams, an Assists leg with a Points, Rebounds or Threes leg in the NBA or passing and receiving legs in the NFL, all Over or all Under"+((b.nmin||2)>2?"; teammates only as a quarterback with his own receiver, or an assists leg with a teammate's points or threes":"")+"). The next scan checks again."; }
   if(!b.games||!b.games.length) return "";
   const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2);
   if(!single&&b.games.length<nmin) return "Same game parlays can't be priced (legs from one game move together). Pick "+nmin+"+ games, or make it a profit boost.";
@@ -3694,7 +3709,7 @@ async function pbSaveBet(b, legs, odds, stake, bonus){
   if(bonus>0) writes.push({range:"Wagers!Z{r}",values:[[bonus]]});
   if(startMax>0) writes.push({range:"Wagers!Y{r}",values:[[azSerial(startMax)]]});
   // EV when you bet (Stats > Boosts): the legs' Pinnacle no-vig chances multiplied x the odds you got - 1; and the boost %
-  const pfAll=legs.length&&legs.every(x=>x.fair>0&&x.fair<1)?legs.reduce((t,x)=>t*x.fair,1)*(sgp?1-PB_SGP_CUT:1):null, oN=num(odds);   // SGP: less the 5% link cut
+  const pfAll=legs.length&&legs.every(x=>x.fair>0&&x.fair<1)?legs.reduce((t,x)=>t*x.fair,1)*(sgp?1-pbSgpCut(legs):1):null, oN=num(odds);   // SGP: less the 5% link cut
   if(pfAll&&oN&&Math.abs(oN)>=100) writes.push({range:"Wagers!AE{r}",values:[[Math.round((pfAll*toDec(oN)-1)*10000)/100]]});
   if(Number(b.boost)>0) writes.push({range:"Wagers!AF{r}",values:[[pbBoostAt(b,legs.length)]]});   // an escalator's boost at this leg count
   // its legs, the boost's Used mark and the escalator row are a second step, built now with "{W}" for the Wagers row, so a bet saved with no
@@ -3766,7 +3781,7 @@ function pbAddForm(eb){
   // Escalator parlay boost is its own type (Dec 27 2026, Kyle: "make it so the escalator shows up in the parlay type drop down and the bet grows and
   // boost tops out at only show up when that is selected"); it saves as a parlay with a step (W) and cap (X), as before
   // SGP boost (Dec 28 2026): one game or any NBA game, 2 legs from NBA props; legs, bets and sports are set for it
-  const sgpNote=el("p","full mu","The app suggests the best 2-leg SGP (the most legs one game can be priced for) from NBA and NFL player props that barely move together: players on opposite teams, both Over or both Under (NBA: an Assists leg with Points, Rebounds or Threes; NFL: passing, receptions or receiving yards, never both quarterbacks). With several boosts it shares the legs out so no two get the same pair. Bets are a quarter of the usual size, at most $"+PB_SGP_MAX+", and only at "+PB_SGP_MIN_EV+"%+ EV. Pick a game if the boost is for one game.");
+  const sgpNote=el("p","full mu","The app suggests the best SGP (2 to "+PB_SGP_MOST+" legs; 3+ legs are a rougher estimate with a bigger safety cut) from NBA and NFL player props that barely move together: players on opposite teams, both Over or both Under (NBA: an Assists leg with Points, Rebounds or Threes; NFL: passing, receptions or receiving yards, never both quarterbacks). With several boosts it shares the legs out so no two get the same pair. Bets are a quarter of the usual size, at most $"+PB_SGP_MAX+", and only at "+PB_SGP_MIN_EV+"%+ EV. Pick a game if the boost is for one game.");
   const sgpxNote=el("p","full mu","An SGPx is a low-link prop pair from one game (the same rule as SGP boosts) plus legs from other games, picked like a regular parlay. Legs needed counts every leg, so 3 = the pair plus one more. Bets are a quarter of the usual size, at most $"+PB_SGP_MAX+", and only at "+PB_SGP_MIN_EV+"%+ EV.");
   const ks=kind.querySelector("select"), sync=()=>{ const s=ks.value==="single", e=ks.value==="escalator", g=ks.value==="sgp", gx=ks.value==="sgpx"; [nmin,nmax].forEach(x=>x.classList.toggle("hidden",s)); mtot.classList.toggle("hidden",s);
     if(g&&!eb&&val(nmin)==="3") nmin.querySelector("input").value="2"; if(gx&&!eb&&val(nmin)==="2") nmin.querySelector("input").value="3"; [stp,top].forEach(x=>x.classList.toggle("hidden",!e));
@@ -3778,7 +3793,7 @@ function pbAddForm(eb){
     const esc=ks.value==="escalator", st=esc?num(val(stp)):null, tp=esc?num(val(top)):null;
     if(esc&&!(st>0)){ msg.textContent="Enter how much the boost grows per extra leg, like 5 for 5%."; return; }
     if(st!=null&&!(st>0)||tp!=null&&!(tp>=p)){ msg.textContent="Grows per leg is a % like 5, and tops out has to be at least the starting boost (or leave them blank)."; return; }
-    if(sgp&&n1>2){ msg.textContent="A same game parlay can be priced only as a 2-leg pair (more legs from one game move together). Set Legs needed to 2, or use SGPx for legs from other games."; return; }
+    if(sgp&&!(n1>=2&&n1<=PB_SGP_MOST)){ msg.textContent="An SGP boost can be priced with 2 to "+PB_SGP_MOST+" legs from one game. Set Legs needed in that range."; return; }
     if(sgpx&&!(n1>=3&&n1<=6)){ msg.textContent="An SGPx needs 3 to 6 legs (the same game pair plus 1 to 4 more)."; return; }
     if(!single&&!(n1>=2&&n1<=6)){ msg.textContent="Legs needed has to be 2 to 6."; return; }
     if(lo!=null&&Math.abs(lo)<100||to!=null&&Math.abs(to)<100){ msg.textContent="Odds look like -200 or +300 (or leave them blank)."; return; }
