@@ -17,6 +17,8 @@
  * - Version 4 (Dec 28 2026, review 2): it only touches the tabs EdgeHound uses (EH_TABS below; add one without a code change with a
  *   Script Property EH_EXTRA_TABS, comma separated), only writes formulas to Wagers column X and Price_Check column O, and refuses
  *   very large reads or writes. A leaked key can then do much less, and a bad range from the app can't spill across the sheet.
+ * - Version 5 (Dec 28 2026): the same, plus the Real_SGP_Prices and Real_SGP_Legs tabs, so an SGP or SGPx boost bet logged in
+ *   EdgeHound also saves its copy for the SGP price check. Same size limits.
  *
  * Setup: see README.md in the EdgeHound repo.
  */
@@ -41,7 +43,7 @@ function edgehoundNewKey() {
   edgehoundSetup();
 }
 
-const EH_VERSION = 4;
+const EH_VERSION = 5;
 // Every tab EdgeHound reads or writes (from the app's code, Dec 28 2026). A request for any other tab is refused with its name, so a
 // new tab shows up as a clear error; add it here or in the EH_EXTRA_TABS Script Property.
 const EH_TABS = ['Wagers', 'Skips', 'Price_Check', 'Sharp_Scan', 'Parlay_Legs', 'Parlay_Boosts', 'Book_Limits', 'SGP_Games',
