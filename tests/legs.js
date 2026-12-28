@@ -25,7 +25,7 @@ const legs=[L(R0,"BetMGM",1,"San Antonio Spurs @ New York Knicks","Total","under
   L(R0+2,"FanDuel",1,"Los Angeles Rams @ Seattle Seahawks","Moneyline","away",null,"Los Angeles Rams",176),
   L(R0+2,"FanDuel",2,"Green Bay Packers @ Chicago Bears","Spread","away",-3.5,"Green Bay Packers +3.5",-120,"Loss"),
   L(R0+2,"FanDuel",3,"Buffalo Bills @ Denver Broncos","Total","over",52.5,"Over 52.5",-115),
-  L(R0+3,"Caesars",1,"Buffalo Bills @ Denver Broncos","Total","over",52.5,"Over 52.5",-112),
+  L(R0+3,"Caesars",1,"Buffalo Bills @ Denver Broncos","Total","over",52.5,"Over 52.5",-112).map((v,i)=>i===14?"0.55":v).concat(["0.54"]),
   L(R0+3,"Caesars",2,"Los Angeles Rams @ Seattle Seahawks","Spread","home",-3.5,"Seattle Seahawks -3.5",-110),
   L(R0+3,"Caesars",3,"Green Bay Packers @ Chicago Bears","Moneyline","away",null,"Green Bay Packers",150),
   L(R0+4,"BetMGM",1,"San Antonio Spurs @ New York Knicks","Assists","Over",5.5,"Jalen Brunson",-120,"Win"),
@@ -38,7 +38,7 @@ const legs=[L(R0,"BetMGM",1,"San Antonio Spurs @ New York Knicks","Total","under
   L(R0+7,"FanDuel",3,"Denver Nuggets @ Golden State Warriors","Moneyline","home",null,"Golden State Warriors",166,"Win"),
   L(R0+8,"Caesars",1,"X @ A","Moneyline","home",null,"A",-110,"Win"), L(R0+8,"Caesars",2,"Y @ B","Moneyline","home",null,"B",-110),
   L(R0+8,"Caesars",3,"Z @ C","Moneyline","home",null,"C",-110)];
-const sheet=Object.assign({},fx,{"Wagers!A2:AF5000":base.concat(wag),"Parlay_Legs!A2:R2000":legs,"Pinnacle_Lines!A2:X1500":[],"Sharp_Scan!A2:X250":[],"Sharp_Scan!A2:X3000":[]});
+const sheet=Object.assign({},fx,{"Wagers!A2:AF5000":base.concat(wag),"Parlay_Legs!A2:S2000":legs,"Pinnacle_Lines!A2:X1500":[],"Sharp_Scan!A2:X250":[],"Sharp_Scan!A2:X3000":[]});
 const errs=[];
 const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range];
     if(v===undefined&&inp.range==="Wagers!A1:A5000") v=[["Date"]].concat(sheet["Wagers!A2:AF5000"].map(r=>[r[0]]));
@@ -67,6 +67,18 @@ const spans=r=>{ const t=$("#ptitle-"+r); return t?[...t.querySelectorAll("span"
   a.strictEqual(line(R0+7),"All 3 legs won. The next scan marks this parlay a win.");
   a.deepStrictEqual(spans(R0+8),["lg-won:A ML"],"matched by selection, not order");
   a.strictEqual(line(R0+8),"2 of 3 legs left · 1 won");
+  { // Show legs (Dec 27 2026): folded by default, one row per leg with price, edge when bet, CLV, and the won/lost mark
+    const card=$("#plegs-"+(R0+3)).closest(".card"), det=card.querySelector("details.legs");
+    a.ok(det&&!det.open&&/Show legs \(3\)/.test(det.querySelector("summary").textContent),"legs folded by default");
+    const rows=[...det.querySelectorAll(".leg")].map(x=>x.textContent); console.log("LEG ROWS:",JSON.stringify(rows));
+    a.ok(/^Over 52\.5 -112/.test(rows[0])&&/edge \+2\.2%/.test(rows[0])&&/CLV \+4\.1%/.test(rows[0]),"leg row: price, edge when bet, CLV");
+    a.ok(/CLV pending/.test(rows[1])&&!/edge/.test(rows[1]),"no fair saved: no edge; CLV pending");
+    a.ok(/^✓ Jalen Brunson Over 5\.5 Assists -120/.test([...$("#plegs-"+(R0+4)).closest(".card").querySelectorAll("details.legs .leg")][0].textContent),"prop leg label");
+    const lost=$("#plegs-"+(R0+2)).closest(".card").querySelector("details.legs .lg-lost"); a.ok(lost&&/^✗ /.test(lost.textContent),"lost leg marked"); }
+  { // History cards get the same Show legs list (open bets show there too under All)
+    w.document.querySelector("#t-hist").click(); await new Promise(r=>setTimeout(r,300));
+    const s=w.document.querySelector("#h-frame"); s.value="month"; s.dispatchEvent(new w.Event("change",{bubbles:true})); await new Promise(r=>setTimeout(r,100)); w.document.querySelectorAll("#hist details:not(.legs)").forEach(x=>{ x.open=true; x.dispatchEvent(new w.Event("toggle")); }); await new Promise(r=>setTimeout(r,100));
+    const n=w.document.querySelectorAll("#hist details.legs").length; console.log("HIST LEGS BOXES:",n); a.ok(n>=1,"History cards show legs"); }
   if(errs.length){ console.log("ERRORS",errs); process.exit(1); }
   console.log("LEGS TEST OK"); process.exit(0);
 })().catch(e=>{ console.log("FAIL",e.message, errs); process.exit(1); });

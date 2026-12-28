@@ -26,7 +26,7 @@ const pin=[P("Total","Over 213.5",-115,0.5186,"spk","over",213.5,[-112,-110,-115
   P("Total","Under 213.5",101,0.4814,"spk","under",213.5,[-108,-110,-105,null,-106,-108,-108,-108,-115]),
   P("Spread","New York Knicks +5.5",-112,0.5133,"spk","home",5.5,[-110,-112,-110,null,-110,-110,-110,-110,100]),
   P("Spread","San Antonio Spurs -5.5",-101,0.4867,"spk","away",5.5,[-110,-108,-110,null,-110,-105,-110,-110,-120])];
-const sheet=Object.assign({},fx,{"Wagers!A2:AF5000":base.concat(wag),"Parlay_Legs!A2:R2000":legs,"Pinnacle_Lines!A2:X1500":pin,"Sharp_Scan!A2:X250":[],"Sharp_Scan!A2:X3000":[]});
+const sheet=Object.assign({},fx,{"Wagers!A2:AF5000":base.concat(wag),"Parlay_Legs!A2:S2000":legs,"Pinnacle_Lines!A2:X1500":pin,"Sharp_Scan!A2:X250":[],"Sharp_Scan!A2:X3000":[]});
 const errs=[];
 const writes=[];
 const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range];

@@ -55,6 +55,7 @@ h2{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:24px 0 4px}
 /* controls */
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
 .chip{min-height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 13.5px var(--f)}
+details.legs{margin-top:6px}details.legs summary{cursor:pointer;color:var(--gdeep);font-weight:600;font-size:13.5px}details.legs .leg{padding:6px 0;border-top:1px solid var(--line)}details.legs .leg:first-of-type{border-top:0}
 .pbleg{cursor:pointer;border-radius:8px;padding:2px 4px;margin:1px -4px}.pbleg[aria-pressed=true]{background:var(--tint);outline:1px dashed var(--gdeep);text-decoration:line-through}
 .chip[aria-pressed=true]{background:var(--tint);color:var(--gdeep);border-color:var(--gdeep)}
 .rulenote{font-size:13px;color:var(--mute);width:100%}
@@ -1757,6 +1758,7 @@ function openCard(w){
     const pr=el("div","price"), a=el("span"); a.append(el("b",null,amer(w.odds))," "+w.book); pr.append(a, el("span",null,m2(w.stake||0)+(w.bonus>0?" ("+m2(w.bonus)+" bonus)":"")+" to win $"+payout(w.odds,w.stake).toFixed(2))); c.append(pr);
     const hs=hedgeState(w);
     if(pl){ const ln=parlayLegLine(w,pl,hs); if(ln) c.append(ln); }
+    if(pl) c.append(parlayLegsBox(w,pl));
     { const el2=betEdgeLine(w,true); if(el2) c.append(el2); }
     const row=el("div","row"), msg=el("div"), qw=qFor(queue,"settle",w.row)[0];
     [["Win","btn"],["Loss","btn pink"],["Push","btn alt"]].forEach(([res,cls])=>{const b=el("button",cls,res); b.onclick=()=>settle(w,res,msg,row); b.disabled=!!qw; row.append(b);});
@@ -1777,13 +1779,13 @@ let hLegs=null, hLegsAt=0, hLegsBusy=false, hedgeForm=null; const hedgeIn={};
 function parseHedgeLegs(values){
   const by={}; (values||[]).forEach(r=>{ if(!r) return; const row=num(r[0]); if(!row) return;
     (by[row]=by[row]||[]).push({n:num(r[4]), book:String(r[2]||""), event:String(r[5]||""), sport:String(r[6]||"").toLowerCase(), matchup:String(r[7]||""), market:String(r[8]||"").trim(),
-      side:String(r[9]||"").trim().toLowerCase(), line:num(r[10]), sel:String(r[11]||"").trim(), price:num(r[12]), startMs:Date.parse(r[13])||null, result:String(r[16]||"").trim()}); });
+      side:String(r[9]||"").trim().toLowerCase(), line:num(r[10]), sel:String(r[11]||"").trim(), price:num(r[12]), startMs:Date.parse(r[13])||null, close:num(r[14]), result:String(r[16]||"").trim(), fairBet:num(r[18])}); });
   return by;
 }
 async function hedgeLegsLoad(force){
   if(hLegsBusy||!mcp||(!force&&hLegsAt&&Date.now()-hLegsAt<180e3)) return; hLegsBusy=true;
-  try{ hLegs=parseHedgeLegs(await get("Parlay_Legs!A2:R2000")); }catch(e){}
-  hLegsAt=Date.now(); hLegsBusy=false; renderOpen();
+  try{ hLegs=parseHedgeLegs(await get("Parlay_Legs!A2:S2000")); }catch(e){}
+  hLegsAt=Date.now(); hLegsBusy=false; renderOpen(); if(histWantsLegs){ histWantsLegs=false; renderHistory(); }
 }
 // {leg (the one left), legs, voided} for a parlay with saved legs, none lost and exactly one without a result; else null
 function hedgeState(w){
@@ -1818,6 +1820,29 @@ function parlayTitle(w, legs){
   t.parts.forEach((p,i)=>{ if(i) d.append(", "); const k=legKind(legs[t.idx[i]]); d.append(k==="left"?p:el("span","lg-"+k,p)); });
   if(t.tail) d.append(t.tail); return d;
 }
+// a parlay's legs, one row each, under a Show legs tap (Dec 27 2026, Kyle: "Could you add the parlay legs or will that take up too much space?"):
+// pick and line, game and start, the leg's price at the book, its edge vs Pinnacle's no-vig price when bet (Parlay_Legs S, saved from Dec 27
+// for bets logged from a boost) and its CLV once it closes (O), with won, lost or push. Folded by default; kept open while the app is open.
+let legsOpen={}, histWantsLegs=false;
+function legLabel(l){   // Parlay_Legs L already holds "Team +3.5" / "Over 52.5"; props keep the bare player name
+  const s=l.sel||"", m=l.market||"", ln=l.line;
+  if(/^(spread|total)$/i.test(m)) return s;
+  if(/^moneyline$/i.test(m)) return /^draw$/i.test(s)?"Draw":s+" ML";
+  if(m) return s+" "+(l.side?l.side[0].toUpperCase()+l.side.slice(1)+" ":"")+(ln!=null?ln+" ":"")+m;
+  return s; }
+function parlayLegsBox(w, legs){
+  const det=el("details","legs"), sm=el("summary",null,"Show legs ("+legs.length+")"); det.append(sm); det.open=!!legsOpen[w.row];
+  det.ontoggle=()=>{ legsOpen[w.row]=det.open; sm.textContent=(det.open?"Hide":"Show")+" legs ("+legs.length+")"; }; if(det.open) sm.textContent="Hide legs ("+legs.length+")";
+  const pc=x=>{ const v=Math.round(x*10)/10; return el("b",v>0?"pos":v<0?"neg":null,(v>0?"+":"")+v.toFixed(1)+"%"); };
+  legs.forEach(l=>{ const k=legKind(l), row=el("div","leg"), top=el("div"), mark={won:"✓ ",lost:"✗ ",push:"Push · ",left:""}[k];
+    top.append(el("span",k==="left"?null:"lg-"+k,mark+legLabel(l)), " "+(l.price!=null?amer(l.price):""));
+    const sub=el("div","mu"); sub.append((l.matchup||"")+(l.startMs?" · "+azText(l.startMs,true):""));
+    const dec=l.price!=null?toDec(l.price):null;
+    if(dec&&l.fairBet>0&&l.fairBet<1) sub.append(" · edge ",pc((l.fairBet*dec-1)*100));
+    if(dec&&l.close>0&&l.close<1) sub.append(" · CLV ",pc((l.close*dec-1)*100));
+    else if(k==="left") sub.append(" · CLV pending");
+    row.append(top,sub); det.append(row); });
+  return det; }
 function parlayLegLine(w, legs, hs){
   const n=legs.length, by=k=>legs.filter(l=>legKind(l)===k), left=by("left"), won=by("won"), lost=by("lost"), push=by("push");
   const t=parlayTitleMap(w,legs), name=l=>{ const i=t?t.idx.indexOf(legs.indexOf(l)):-1; return i>=0?t.parts[i]:l.sel; };
@@ -2146,6 +2171,7 @@ function histCard(w){
   else pr.append(el("span",null,m2(w.stake||0)+bn+" to win $"+payout(w.odds,w.stake).toFixed(2)));
   c.append(pr);
   { const el2=betEdgeLine(w,res==="Pending"); if(el2) c.append(el2); }
+  if(/^parlay$/i.test(String(w.market||"").trim())){ const pl=parlayLegsOf(w); if(pl) c.append(parlayLegsBox(w,pl)); else if(!hLegs){ histWantsLegs=true; hedgeLegsLoad(); } }
   if(HIST_DONE.includes(res)){   // settled: Fix payout (win) or Change amount (cash out), and Change result on all of them
     const row=el("div","row");
     if(res==="Win"){ const b=el("button","btn alt","Fix payout"); b.onclick=()=>{payForm=payForm===w.row?null:w.row; cashForm=resForm=null; renderHistory();}; row.append(b); }
@@ -3512,7 +3538,7 @@ async function pbSaveBet(b, legs, odds, stake, bonus){
   if(res.queued||!res.row) return res;
   const logged=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
   const rows=legs.map((x,i)=>[res.row, logged, o.book, amer(odds), i+1, x.event, x.sport, x.matchup, x.market, x.side, x.line, x.prop?x.player:x.sel, amer(x.us), new Date(x.startMs).toISOString().slice(0,19)+"Z", "", ""]);
-  const w2=[{range:"Parlay_Legs!A{r}:P{rEnd}",values:rows}];
+  const w2=[{range:"Parlay_Legs!A{r}:P{rEnd}",values:rows},{range:"Parlay_Legs!S{r}:S{rEnd}",values:legs.map(x=>[x.fair>0&&x.fair<1?Math.round(x.fair*10000)/10000:""])}];   // S = Pinnacle no-vig chance when bet
   if(b.row) w2.push({range:`${PB_TAB}!K${b.row}`,values:[["Used"]]});
   if(b.row&&pbEsc(b)) w2.push({range:`${PB_TAB}!Y${b.row}`,values:[[res.row]]});   // so flat boosts know this bet's legs came from an escalator
   try{ await runTx({append:{range:"Parlay_Legs!A1:A2000",first:1,rows:rows.length,max:2000,full:"Parlay_Legs is full past row 2000."},writes:w2}); }
