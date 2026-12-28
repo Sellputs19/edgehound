@@ -56,6 +56,18 @@ out = out.replace('<script src="eh.js"></script>', f'<script src="eh.js?v={ver}"
 (ROOT / "index.html").write_text(out, encoding="utf-8")
 print(f"index.html built ({len(out):,} bytes)")
 
+# the service worker's cache name and saved files follow the same version (review fix, Dec 28 2026): a new eh.js gets a new cache, and the
+# exact eh.js?v= that index.html asks for is saved at install, so EdgeHound opens with no signal even right after an update
+sw = (ROOT / "sw.js").read_text(encoding="utf-8")
+sw2, n1 = re.subn(r'^const CACHE = "[^"]*";', f'const CACHE = "edgehound-{ver}";', sw, count=1, flags=re.M)
+sw2, n2 = re.subn(r'^const SHELL = \[[^\]]*\];', 'const SHELL = ["./", "index.html", "eh.js?v=' + ver + '", "manifest.webmanifest", '
+                  '"icons/icon-192.png", "icons/hound-192.png", "icons/badge-96.png"];', sw2, count=1, flags=re.M)
+if n1 != 1 or n2 != 1:
+    sys.exit("build stopped: couldn't find CACHE or SHELL in sw.js")
+if sw2 != sw:
+    (ROOT / "sw.js").write_text(sw2, encoding="utf-8")
+    print(f"sw.js updated (cache edgehound-{ver})")
+
 # Smoke test (Dec 24 2026): loads src/app.html on a fake sheet (tests/fixture.json, no real data) and clicks through Picks, Stats,
 # Book limits and Boosts. A failure stops here, before anything is pushed. Needs Node with jsdom (npm install jsdom); without them it
 # says so and skips. The same test runs on GitHub after each push (.github/workflows/test.yml).

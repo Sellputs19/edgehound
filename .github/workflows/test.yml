@@ -20,4 +20,4 @@ jobs:
       - run: node tests/legs.js src/app.html
       - run: node tests/result.js src/app.html
       - run: node tests/offline.js src/app.html
-      - run: python3 build.py && git diff --exit-code index.html   # index.html must be rebuilt from src/app.html
+      - run: python3 build.py && git diff --exit-code index.html sw.js   # index.html and sw.js must be rebuilt from src/app.html and eh.js
