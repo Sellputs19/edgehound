@@ -3645,7 +3645,8 @@ function pbCard(b, legs, now, planned){
   else { const stake=pbBetFor(b,best), good=best.ev*100>=pbBar(b);
     c.append(pbLegList(b,best,()=>renderPB()));
     c.append(el("div",good?"ok":"mu",pbBoostNote(b,best)+pbParText(b,best)+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?pbBetWord(b)+stake+" · expected profit "+m2(best.ev*stake):"")+(best.capped?" · bet held to the $"+b.maxWin+" max extra winnings, so all of it gets the boost":"")+(good?"":" (under your "+pbBar(b)+"% bar"+(pbSgp(b)?" for SGP boosts":"")+")")));
-    if(good&&!chosen){ const r=el("div","row"), lg=el("button","btn","Log this bet"); lg.type="button"; lg.onclick=()=>{ pbLog={row:b.row, best, stake}; renderPB(); }; r.append(lg); c.append(r); }
+    // SGP boosts can be logged under the bar too (Dec 28 2026, Kyle: "How do I log these if I place them?"): real SGP prices are the test data
+    if((good||pbSgp(b))&&!chosen){ const r=el("div","row"), lg=el("button",good?"btn":"btn alt",good?"Log this bet":"Log it anyway"); lg.type="button"; lg.onclick=()=>{ pbLog={row:b.row, best, stake:good?stake:null}; renderPB(); }; r.append(lg); c.append(r); }
     if(pbLog&&pbLog.row===b.row) c.append(pbLogForm(b,pbLog)); }
   if(pbEdit===b.row){ c.append(pbAddForm(b)); return c; }
   const r2=el("div","row"), ed=el("button","btn alt","Edit"), used=el("button","btn alt","Mark used"), rm=el("button","btn alt","Remove"), msg=el("div");

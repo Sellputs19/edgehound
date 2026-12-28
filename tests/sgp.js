@@ -144,6 +144,9 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
       const all=[...$("#pbview").querySelectorAll(".pbleg")].map(x=>x.textContent).join(" | "); console.log("ALL LEGS:",all);
       const b2=w.pbBest(w.parsePB(sheet["Parlay_Boosts!A2:Z200"])[1],w.pbAllLegs(),Date.now()); console.log("SGP w/ total:",b2&&b2.legs.map(x=>x.sel).join(" | "));
       a.ok(b3.legs.concat(b2?b2.legs:[]).every(x=>x.prop||x.market==="Total"),"only props and the total"); }
+    { // an SGP card under the 10% bar still has a way to log it
+      const r9=w.parsePB([["x","DraftKings","1","2","2","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGP","Both"]])[0], bb=w.pbBest(r9,w.pbAllLegs(),Date.now());
+      const low=Object.assign({},bb,{ev:0.05,score:0.05}), cd=w.pbCard(Object.assign(r9,{row:99}),w.pbAllLegs(),Date.now(),low); a.ok(/under your 10% bar/.test(cd.textContent)&&[...cd.querySelectorAll("button")].some(x=>x.textContent==="Log it anyway"),"Log it anyway under the bar"); }
     const r5=w.parsePB([["x","DraftKings","30","5","5","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGP","Props"]])[0];
     a.strictEqual(w.pbBest(r5,w.pbAllLegs(),Date.now()),null,"5-leg SGP: no pick"); a.ok(/Up to 4 can be priced/.test(w.pbGameWhy(r5,w.pbAllLegs())),"5-leg SGP reason");
     const rx=w.parsePB([["x","DraftKings","30","3","5","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGPx","Both"]])[0], bx=w.pbBest(rx,w.pbAllLegs(),Date.now());
