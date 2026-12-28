@@ -1,0 +1,111 @@
+// SGP boosts test (Dec 28 2026): node tests/sgp.js src/app.html  (needs jsdom). Fake sheet, no real data.
+// Checks: SGP legs follow the low-link rule (NBA and NFL), two SGP boosts get pairs with no shared leg, NFL props reach only SGP boosts,
+// bets are a quarter size up to $25 at 10%+ EV, the log form starts at the estimate and rechecks typed odds, and logging writes an SGP row.
+const {JSDOM}=require("jsdom"); const fs=require("fs"); const a=require("assert");
+const html=fs.readFileSync(process.argv[2],"utf8");
+const fx=JSON.parse(fs.readFileSync(__dirname+"/fixture.json","utf8"));
+const now=Date.now(), iso=ms=>new Date(ms).toISOString().slice(0,19)+"Z", lg=ms=>new Date(ms).toISOString().slice(0,16).replace("T"," ");
+const nbaSt=now+4*3600e3, nflSt=now+5*3600e3;
+// Props_Lines A:R: Updated, Matchup, Start, Event, Market, Player, Line, Side, Fair, FanDuel, DraftKings, ... , Sport
+const PL=(upd,m,st,ev,mk,pl,line,side,fair,dk,sport)=>[lg(upd),m,iso(st),ev,mk,pl,line,side,String(fair),"",dk,"","","","","","",sport||""];
+const nba=(mk,pl,side,fair,dk)=>PL(now-10*60e3,"Hawks @ Bulls",nbaSt,"enba",mk,pl,"5.5",side,fair,dk,"NBA");
+const nfl=(mk,pl,side,fair,dk)=>PL(now-2*3600e3,"New York Giants @ Detroit Lions",nflSt,"enfl",mk,pl,"40.5",side,fair,dk,"NFL");
+const props=[
+  nba("Assists","Ann A","Over",0.55,"+100"), nba("Points","Bob B","Over",0.55,"+100"), nba("Points","Cal C","Over",0.55,"+100"),   // Ann (Hawks) vs Bob (Bulls): a pair
+  nba("Points","Ann A","Over",0.55,"+100"),                                                                                     // Assists+Points same player: never
+  nfl("Receptions","Gus G","Over",0.55,"+100"), nfl("Rec Yds","Gil H","Over",0.55,"+100"),                                     // Giants
+  nfl("Receptions","Leo L","Over",0.55,"+100"), nfl("Rec Yds","Lou M","Over",0.55,"+100"),                                     // Lions
+  nfl("Pass Yds","Qb G","Over",0.55,"+150"), nfl("Pass Yds","Qb L","Over",0.55,"+150"),                                        // two QBs: never together
+  nfl("Receptions","Leo L","Under",0.45,"-120")];
+const B=(row,boost,max,games,names,exp)=>["2026-12-28 13:00","DraftKings",String(boost),"2","2","","",String(max),lg(now+exp*3600e3),"","Open","","","","","","","","SGP","Props",games||"",names||""];
+const sheet=Object.assign({},fx,{
+ "Sharp_Scan!A2:X250":[], "Sharp_Scan!A2:X3000":[], "Edge_Life!A2:J3000":[], "Book_Limits!A2:I1000":[],
+ "Parlay_Boosts!A2:Z200":[B(2,30,25,"","",20), B(3,25,50,"enfl","New York Giants @ Detroit Lions",8),
+   ["2026-12-28 13:00","DraftKings","20","2","","","","25",lg(now+20*3600e3),"","Open","","","","","","","","Parlay","Both"]],
+ "Upcoming_Games!A2:D3000":[["nfl",iso(nflSt),"New York Giants @ Detroit Lions","enfl"]],
+ "Props_Lines!A2:R3000":props, "Pinnacle_Lines!A2:X1500":[],
+ "SGP_Games!A2:A5000":[["enba"],["enfl"]],
+ "SGP_Games!A2:F3":[["enba","Hawks @ Bulls","","Chicago Bulls","Atlanta Hawks",JSON.stringify({"ann a":"A","bob b":"H","cal c":"A"})],
+   ["enfl","New York Giants @ Detroit Lions","","Detroit Lions","New York Giants",JSON.stringify({"gus g":"A","gil h":"A","qb g":"A","leo l":"H","lou m":"H","qb l":"H"})]],
+ "Calc!F2:Q401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]],
+ "Parlay_Legs!A2:S2000":[], "Real_SGP_Prices!A1:A1000":[["ID"],["R1"],["R2"]], "Real_SGP_Legs!A1:A3000":[["ID"],["R1"]],
+ "Parlay_Boosts!A1:A200":[["Added"],["x"],["x"],["x"]], "Parlay_Boosts!B2:B2":[["DraftKings"]], "Parlay_Boosts!B3:B3":[["DraftKings"]]});
+const writes=[], misses=new Set(), errs=[];
+const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range]; if(v===undefined&&/^Wagers!A1:A5000$/.test(inp.range)) v=[["Date"]].concat(fx["Wagers!A2:AF5000"].map(r=>[r[0]]));
+    if(v===undefined&&/^Wagers!E\d+:F\d+$/.test(inp.range)){ const w=writes.filter(x=>/^Wagers!A\d+:L\d+$/.test(x.range)).pop(); v=w?[[w.values[0][4],w.values[0][5]]]:[]; }
+    if(v===undefined) misses.add(inp.range); return {payload:{values:v||[]}}; }
+  writes.push({tool,range:inp.range,values:inp.values||inp.formulas}); return {payload:{}}; }};
+const dom=new JSDOM(html,{runScripts:"dangerously",pretendToBeVisual:true,url:"https://x.test/",beforeParse(w){ w.claude={use:async()=>mcp}; w.scrollTo=()=>{};
+  w.addEventListener("error",e=>errs.push(String(e.error&&e.error.stack||e.message))); w.console.error=(...x)=>errs.push(x.join(" ")); }});
+const w=dom.window, d=w.document, $=s=>d.querySelector(s), sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const click=e=>e.dispatchEvent(new w.MouseEvent("click",{bubbles:true}));
+const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true})); };
+(async()=>{
+  await sleep(1200);
+  click($("#t-boost")); await sleep(1500);
+  const cards=()=>[...$("#pbview").querySelectorAll(".card")].filter(c=>/SGP\) boost/.test(c.textContent));
+  const pv=$("#pbview").textContent; console.log("PB:",pv.slice(0,1400));
+  a.strictEqual(cards().length,2,"two SGP boost cards");
+  const legsOf=c=>[...c.querySelectorAll(".pbleg")].map(x=>x.textContent);
+  const L=cards().map(legsOf); console.log("LEGS:",JSON.stringify(L));
+  L.forEach(ls=>a.strictEqual(ls.length,2,"2 legs"));
+  const names=ls=>ls.map(t=>t.replace(/^• /,"").split(" (")[0]);
+  a.ok(!names(L[0]).some(n=>names(L[1]).includes(n)),"no leg shared between the two SGP boosts");
+  const all=L.flat().join(" | ");
+  a.ok(!/Qb G.*Qb L|Qb L.*Qb G/.test(L.map(x=>x.join(" ")).join("\n")),"never both QBs");
+  L.forEach(ls=>{ const t=ls.join(" "); a.ok(!(/Ann A/.test(t)&&/Ann A.*Ann A/.test(t)),"not the same player twice"); });
+  const gameCard=cards().find(c=>/Giants/.test(legsOf(c).join(" "))||/only/.test(c.textContent)&&/Detroit/.test(c.textContent));
+  a.ok(cards().every(c=>/Est\. SGP \+\d+ \(its legs multiplied; the book may show less\), boosted \+\d+ · EV \+\d+\.\d% · smaller bet \$\d+/.test(c.textContent)),"estimate and smaller bet shown");
+  cards().forEach(c=>{ const m=c.textContent.match(/smaller bet \$(\d+)/); a.ok(+m[1]<=25,"stake at most $25: "+m[1]); });
+  // NFL props only for SGP boosts; the flat parlay boost can't see them
+  { const rows=w.parsePB(sheet["Parlay_Boosts!A2:Z200"]), legs=w.pbAllLegs(), flat=rows[2], sgp=rows[0];
+    a.ok(w.pbLegsFor(flat,legs,Date.now()).every(x=>x.sport!=="nfl"),"flat boost gets no NFL props");
+    a.ok(w.pbLegsFor(sgp,legs,Date.now()).some(x=>x.sport==="nfl"),"SGP boost gets NFL props");
+    a.ok(w.pbLowLink({team:"A",event:"e",player:"x",side:"Over",market:"Assists",sport:"nba"},{team:"B",event:"e",player:"y",side:"Over",market:"Threes",sport:"nba"}),"NBA assists + threes");
+    a.ok(!w.pbLowLink({team:"A",event:"e",player:"x",side:"Over",market:"Assists",sport:"nba"},{team:"B",event:"e",player:"y",side:"Under",market:"Points",sport:"nba"}),"NBA over with under: no");
+    a.ok(!w.pbLowLink({team:"A",event:"e",player:"x",side:"Over",market:"Points",sport:"nba"},{team:"B",event:"e",player:"y",side:"Over",market:"Rebounds",sport:"nba"}),"NBA needs an assists leg");
+    a.ok(!w.pbLowLink({team:"A",event:"e",player:"x",side:"Over",market:"Pass Yds",sport:"nfl"},{team:"B",event:"e",player:"y",side:"Over",market:"Pass Comp",sport:"nfl"}),"NFL two passing legs: no");
+    a.ok(w.pbLowLink({team:"A",event:"e",player:"x",side:"Over",market:"Pass Yds",sport:"nfl"},{team:"B",event:"e",player:"y",side:"Over",market:"Receptions",sport:"nfl"}),"NFL passing + receptions");
+    // quarter of half-Kelly, $25 cap, 10% bar
+    a.strictEqual(w.pbSgpStake(0.09,4,null),null,"under 10% EV: no bet");
+    a.ok(w.pbSgpStake(0.4,4.9,null)<=25,"capped at $25");
+    const full=w.pbStake(0.12,4,null), q=w.pbSgpStake(0.12,4,null); console.log("STAKE full/quarter",full,q); a.ok(q<full,"smaller than a regular bet"); }
+  // log one: odds start at the estimate, typed odds recheck EV and the stake
+  const c0=cards()[0], est=c0.textContent.match(/boosted (\+\d+)/)[1];
+  click([...c0.querySelectorAll("button")].find(b=>b.textContent==="Log this bet")); await sleep(300);
+  const f=cards().find(c=>c.querySelector("form.log")).querySelector("form.log"), [oi,si]=[...f.querySelectorAll("input")];
+  const live=()=>[...f.querySelectorAll("p")].map(p=>p.textContent).find(t=>/^At [+-]\d+: EV/.test(t))||"";
+  console.log("FORM:",oi.value,si.value,"|",live());
+  a.strictEqual("+"+oi.value.replace(/^\+/,""),est,"odds box starts at the estimate");
+  a.ok(/smaller bet \$\d+ \(a quarter of the usual bet, max \$25\)/.test(live()),"quarter bet note");
+  type(oi,"+150"); await sleep(10); console.log("LOW:",live(),"stake",si.value);
+  a.ok(/under your 10% bar for SGP boosts|isn't worth betting/.test(live())&&si.value==="","low book price: skip");
+  type(oi,est.replace("+","")); await sleep(10);
+  const stake=si.value; a.ok(+stake>0&&+stake<=25,"stake back: "+stake);
+  f.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(800);
+  console.log("AFTER:",$("#pbview").textContent.slice(0,200));
+  const wr=writes.filter(x=>/^Wagers!A\d+:L\d+$/.test(x.range)).pop(); console.log("WAGER:",JSON.stringify(wr.values[0]));
+  a.ok(/^SGP: /.test(wr.values[0][5])&&/% SGP boost\)/.test(wr.values[0][5]),"SGP selection");
+  a.strictEqual(wr.values[0][6],"Parlay","bet type Parlay");
+  a.ok(writes.some(x=>/^Parlay_Legs!A2:P3$/.test(x.range)),"2 legs on Parlay_Legs");
+  a.ok(writes.some(x=>/^Parlay_Boosts!K\d$/.test(x.range)&&x.values[0][0]==="Used"),"boost used");
+  const rp=writes.find(x=>/^Real_SGP_Prices!A4:U4$/.test(x.range)), rl=writes.find(x=>/^Real_SGP_Legs!A3:L4$/.test(x.range));
+  console.log("REAL:",JSON.stringify(rp&&rp.values),JSON.stringify(rl&&rl.values));
+  a.ok(rp&&rp.values[0][3]==="SGP"&&rp.values[0][0]===wr.range.match(/A(\d+):/)[1],"Real_SGP_Prices row, ID = Wagers row");
+  a.ok(rl&&rl.values.length===2&&rl.values[0][11],"Real_SGP_Legs rows with event IDs");
+  const ae=writes.filter(x=>/^Wagers!AE\d+$/.test(x.range)).pop(), o=Number(oi.value)||Number(est);
+  a.ok(ae&&ae.values[0][0]>0,"EV when bet saved");
+  // add form: SGP type saves S = SGP, 2 legs, props
+  const n0=writes.length; click([...$("#pbview").querySelectorAll("button")].find(b=>b.textContent==="Add a boost")); await sleep(50);
+  const af=$("#pbview form.log"), ks=af.querySelector("select[id$='kind']"); ks.value="sgp"; ks.dispatchEvent(new w.Event("change")); await sleep(10);
+  a.ok(/barely move together/.test(af.textContent),"SGP note shows");
+  type([...af.querySelectorAll("label")].find(l=>/Boost \(%\)/.test(l.textContent)).querySelector("input"),"30");
+  af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
+  const nw=writes.slice(n0).find(x=>/^Parlay_Boosts!A\d+:Z\d+$/.test(x.range)); console.log("NEW:",JSON.stringify(nw&&nw.values));
+  a.ok(nw&&nw.values[0][18]==="SGP"&&nw.values[0][3]===2&&nw.values[0][4]===2&&nw.values[0][19]==="Props","SGP boost saved");
+  // Stats > Boosts shows SGP apart
+  a.ok(w.bpGroup({market:"Parlay",boost:30})==="bpar");
+  console.log("ERRS:",errs); a.deepStrictEqual(errs.filter(e=>!/scrollTo|Not implemented/.test(e)),[]);
+  console.log("MISSES:",[...misses]);
+  console.log("ALL OK"); process.exit(0);
+})().catch(e=>{ console.error(e); console.log("ERRS:",errs); process.exit(1); });

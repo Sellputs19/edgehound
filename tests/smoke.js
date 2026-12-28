@@ -18,7 +18,7 @@ const sheet=Object.assign({},fx,{
  "Parlay_Boosts!A2:Z200":[["2026-12-24 08:00","FanDuel","30","2","","","","25",lg(now+36*3600e3),"","Open","","","","","","","","Parlay","Both"],
    ["2026-12-24 09:00","FanDuel","25","1","1","","","",lg(now+80*3600e3),"NFL","Open","","","","","","","","Single","Game lines","g2","G2 @ H2"]],
  "Upcoming_Games!A2:D3000":[["ncaaf",iso(now+50*3600e3),"Iowa @ Notre Dame","u1"],["nfl",iso(now+60*3600e3),"Bears @ Lions","u2"]],
- "Props_Lines!A2:Q3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
+ "Props_Lines!A2:R3000":[[lg(now-10*60e3),"A9 @ B9",iso(st),"e9","Points","Joe X","20.5","Over","0.53","-110","","","","","","",""]],
  "Pinnacle_Lines!A2:X1500":[1,2,3,4].map(i=>[lg(now-5*60e3),"nba","x","G"+i+" @ H"+i,"Moneyline","H"+i,"-110","0.51","-105","FanDuel","2.0","g"+i,"home","",iso(st+i*3600e3),-105,-110,"","","","","","",""]),
  "SGP_Games!A2:A5000":[["old"],["e9"]], "SGP_Games!A3:F3":[["e9","A9 @ B9","","B9 Hawks","A9 Trail Blazers","{\"joe x\":\"A\"}"]],
  "Sharp_Scan!A2:X3000":null, "Calc!F2:Q401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]], "Parlay_Boosts!A1:A200":[["Added"],["x"]], "Parlay_Boosts!B3:B3":[["FanDuel"]], "Book_Limits!A1:A1000":[["Date"],["x"]]

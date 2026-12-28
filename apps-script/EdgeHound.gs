@@ -46,7 +46,7 @@ const EH_VERSION = 4;
 // new tab shows up as a clear error; add it here or in the EH_EXTRA_TABS Script Property.
 const EH_TABS = ['Wagers', 'Skips', 'Price_Check', 'Sharp_Scan', 'Parlay_Legs', 'Parlay_Boosts', 'Book_Limits', 'SGP_Games',
   'Props_Lines', 'Pinnacle_Lines', 'Edge_Life', 'Edge', 'App_Errors', 'Upcoming_Games', 'Settings', 'Schedule', 'Dashboard', 'Calc',
-  'Bonus_Bets', 'Bankroll & Cashflow', 'Push_Subs'];   // Push_Subs: phone alert sign-ups (eh.js)
+  'Bonus_Bets', 'Bankroll & Cashflow', 'Push_Subs', 'Real_SGP_Prices', 'Real_SGP_Legs'];   // Push_Subs: phone alert sign-ups (eh.js); Real_SGP_*: SGP boost bets (Dec 28 2026)
 const EH_FORMULA_COLS = { 'Wagers': ['X'], 'Price_Check': ['O'] };   // the only places the app writes formulas
 const EH_MAX_READ_CELLS = 200000;    // all of Wagers (A1:AG5000) is about 165,000 cells
 const EH_MAX_WRITE_CELLS = 2000;     // one change writes a few dozen cells; a batch of transfers a few hundred
