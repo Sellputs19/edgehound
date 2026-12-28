@@ -16,12 +16,15 @@ const props=[
   nfl("Receptions","Gus G","Over",0.55,"+100"), nfl("Rec Yds","Gil H","Over",0.55,"+100"),                                     // Giants
   nfl("Receptions","Leo L","Over",0.55,"+100"), nfl("Rec Yds","Lou M","Over",0.55,"+100"),                                     // Lions
   nfl("Pass Yds","Qb G","Over",0.55,"+150"), nfl("Pass Yds","Qb L","Over",0.55,"+150"),                                        // two QBs: never together
-  nfl("Receptions","Leo L","Under",0.45,"-120")];
+  nfl("Receptions","Leo L","Under",0.45,"-120"),
+  PL(now-10*60e3,"Nets @ Suns",nbaSt+3600e3,"enba2","Points","Dan D","20.5","Over",0.55,"+100","NBA"),   // another game: an SGPx's extra leg
+  PL(now-10*60e3,"Nets @ Suns",nbaSt+3600e3,"enba2","Rebounds","Eve E","8.5","Over",0.55,"+100","NBA")];
 const B=(row,boost,max,games,names,exp)=>["2026-12-28 13:00","DraftKings",String(boost),"2","2","","",String(max),lg(now+exp*3600e3),"","Open","","","","","","","","SGP","Props",games||"",names||""];
 const sheet=Object.assign({},fx,{
  "Sharp_Scan!A2:X250":[], "Sharp_Scan!A2:X3000":[], "Edge_Life!A2:J3000":[], "Book_Limits!A2:I1000":[],
  "Parlay_Boosts!A2:Z200":[B(2,30,25,"","",20), B(3,25,50,"enfl","New York Giants @ Detroit Lions",8),
-   ["2026-12-28 13:00","DraftKings","20","2","","","","25",lg(now+20*3600e3),"","Open","","","","","","","","Parlay","Both"]],
+   ["2026-12-28 13:00","DraftKings","20","2","","","","25",lg(now+20*3600e3),"","Open","","","","","","","","Parlay","Both"],
+   ["2026-12-28 13:00","DraftKings","30","3","3","","","25",lg(now+20*3600e3),"","Open","","","","","","","","SGPx","Both"]],
  "Upcoming_Games!A2:D3000":[["nfl",iso(nflSt),"New York Giants @ Detroit Lions","enfl"]],
  "Props_Lines!A2:R3000":props, "Pinnacle_Lines!A2:X1500":[],
  "SGP_Games!A2:A5000":[["enba"],["enfl"]],
@@ -44,6 +47,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   await sleep(1200);
   click($("#t-boost")); await sleep(1500);
   const cards=()=>[...$("#pbview").querySelectorAll(".card")].filter(c=>/SGP\) boost/.test(c.textContent));
+  const xcard=()=>[...$("#pbview").querySelectorAll(".card")].find(c=>/SGPx boost/.test(c.textContent));
   const pv=$("#pbview").textContent; console.log("PB:",pv.slice(0,1400));
   a.strictEqual(cards().length,2,"two SGP boost cards");
   const legsOf=c=>[...c.querySelectorAll(".pbleg")].map(x=>x.textContent);
@@ -54,6 +58,10 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   const all=L.flat().join(" | ");
   a.ok(!/Qb G.*Qb L|Qb L.*Qb G/.test(L.map(x=>x.join(" ")).join("\n")),"never both QBs");
   L.forEach(ls=>{ const t=ls.join(" "); a.ok(!(/Ann A/.test(t)&&/Ann A.*Ann A/.test(t)),"not the same player twice"); });
+  { const xc=xcard(); a.ok(xc,"SGPx card"); const xl=legsOf(xc); console.log("SGPX:",JSON.stringify(xl),xc.textContent.slice(0,400));
+    a.strictEqual(xl.length,3,"SGPx has 3 legs"); a.ok(xl.filter(t=>/\((Nets @ Suns|Hawks @ Bulls)\)/.test(t)).length===1,"one other-game leg");
+    a.ok(/Same game pair from (New York Giants @ Detroit Lions|Hawks @ Bulls), the rest from other games/.test(xc.textContent),"pair named"); a.ok(/Est\. SGPx \+\d+/.test(xc.textContent)&&/smaller bet \$\d+/.test(xc.textContent),"SGPx price + bet");
+    const used=L.flat().map(t=>t.replace(/^• /,"").split(" (")[0]); a.ok(!names(xl).some(n=>used.includes(n)),"SGPx shares no leg with the SGP picks"); }
   const gameCard=cards().find(c=>/Giants/.test(legsOf(c).join(" "))||/only/.test(c.textContent)&&/Detroit/.test(c.textContent));
   a.ok(cards().every(c=>/Est\. SGP \+\d+ \(its legs multiplied; the book may show less\), boosted \+\d+ · EV \+\d+\.\d% · smaller bet \$\d+/.test(c.textContent)),"estimate and smaller bet shown");
   cards().forEach(c=>{ const m=c.textContent.match(/smaller bet \$(\d+)/); a.ok(+m[1]<=25,"stake at most $25: "+m[1]); });
@@ -102,7 +110,23 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   type([...af.querySelectorAll("label")].find(l=>/Boost \(%\)/.test(l.textContent)).querySelector("input"),"30");
   af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
   const nw=writes.slice(n0).find(x=>/^Parlay_Boosts!A\d+:Z\d+$/.test(x.range)); console.log("NEW:",JSON.stringify(nw&&nw.values));
+  // SGPx type saves S = SGPx with its legs
+  { const n1=writes.length; click([...$("#pbview").querySelectorAll("button")].find(b=>b.textContent==="Add a boost")); await sleep(50);
+    const f2=$("#pbview form.log"), k2=f2.querySelector("select[id$='kind']"); k2.value="sgpx"; k2.dispatchEvent(new w.Event("change")); await sleep(10);
+    a.ok(/the pair plus one more/.test(f2.textContent),"SGPx note");
+    type([...f2.querySelectorAll("label")].find(l=>/Boost \(%\)/.test(l.textContent)).querySelector("input"),"25");
+    f2.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
+    const x2=writes.slice(n1).find(x=>/^Parlay_Boosts!A\d+:Z\d+$/.test(x.range)); console.log("NEWX:",JSON.stringify(x2&&x2.values));
+    a.ok(x2&&x2.values[0][18]==="SGPx"&&x2.values[0][3]===3,"SGPx boost saved"); }
   a.ok(nw&&nw.values[0][18]==="SGP"&&nw.values[0][3]===2&&nw.values[0][4]===2&&nw.values[0][19]==="Props","SGP boost saved");
+  { // logging an SGPx: "SGPx: " selection, Real_SGP row type SGPx with each leg's own game
+    const bx=w.parsePB(sheet["Parlay_Boosts!A2:Z200"])[3], r=w.pbSgpxBest(bx,w.pbAllLegs(),Date.now()); a.ok(r&&r.legs.length===3,"SGPx best");
+    const n2=writes.length, xc=xcard(); click([...xc.querySelectorAll("button")].find(b=>b.textContent==="Log this bet")); await sleep(300);
+    const xf=xcard().querySelector("form.log"); xf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(800);
+    const wx=writes.slice(n2).find(x=>/^Wagers!A\d+:L\d+$/.test(x.range)), rx=writes.slice(n2).find(x=>/^Real_SGP_Prices!/.test(x.range)), lx=writes.slice(n2).find(x=>/^Real_SGP_Legs!/.test(x.range));
+    console.log("SGPX BET:",JSON.stringify(wx.values[0]),JSON.stringify(rx&&rx.values[0].slice(0,8)),JSON.stringify(lx&&lx.values));
+    a.ok(/^SGPx: /.test(wx.values[0][5])&&/% SGPx boost\)/.test(wx.values[0][5])&&/ \+ /.test(wx.values[0][4]),"SGPx row");
+    a.ok(rx&&rx.values[0][3]==="SGPx"&&lx&&lx.values.length===3&&new Set(lx.values.map(v=>v[11])).size===2,"Real_SGP SGPx rows"); }
   // Stats > Boosts shows SGP apart
   a.ok(w.bpGroup({market:"Parlay",boost:30})==="bpar");
   console.log("ERRS:",errs); a.deepStrictEqual(errs.filter(e=>!/scrollTo|Not implemented/.test(e)),[]);
