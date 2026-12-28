@@ -1094,7 +1094,7 @@ function bonusBalances(credits, wagers, today){
 // ---- parlays (Dec 24 2026, Kyle: "build same game parlays and regular parlays in the other bets tab") ----
 // One Wagers row per parlay, the way the older parlay rows were typed: Bet Type "Parlay" (the sheet's Bet Type list allows nothing
 // else, so a same game parlay is "Parlay" too, with "SGP: " at the front of its selection), Line 0, Odds = the book's parlay price,
-// Selection = the legs joined with ", ". The scan's auto-settle and closing line skip Parlay rows, so they're settled by hand.
+// Selection = the legs joined with ", ". Its legs also go on Parlay_Legs (plLegsRows, from Dec 28 2026), so the scan's parlay auto-grade settles it.
 // A leg: {sel, market, line, odds (the book's leg price, or null), matchup, sport (scan key), start (datetime-local), fair (Pinnacle no-vig), pin}
 function plLegText(l){
   const s=String(l.sel||"").trim(), ln=num(l.line);
@@ -1239,11 +1239,23 @@ async function runTx(tx){
   return {row:r, found:f, back};
 }
 // save now, or (no signal, EdgeHound with script version 2) keep it on this phone and send it when the signal is back
-async function saveChange(kind,key,label,tx){
+// a bet's second step, its legs on Parlay_Legs (review fix, Dec 28 2026): "{W}" in the saved step stands for the bet's Wagers row until the bet
+// is saved. The step has its own id (the bet's id + "L"), so it can't save twice; when it can't save it waits on this phone with Try again.
+function fillW(t, row){ return JSON.parse(JSON.stringify(t).split('"{W}"').join(String(row))); }
+function legsItem(then, betId, row, label){ const tx=Object.assign(fillW(then,row),{id:String(betId||txId()).slice(0,60)+"L"}); return {id:tx.id, kind:"legs", key:"legs"+row, label:"Legs for "+label, tx, at:Date.now(), err:null}; }
+async function saveLegs(then, betId, row, label){
+  const it=legsItem(then,betId,row,label);
+  try{ await runTx(it.tx); return {ok:true}; }
+  catch(e){ if(!canQueue()) return {ok:false, note:"Its legs didn't save ("+errText(e)+"), so the scan can't grade it or take its CLV; settle it by hand."};
+    it.err=isOffline(e)?null:errText(e); queue=queue.filter(x=>x.id!==it.id).concat([it]); store.set("queue",queue); renderQueue();
+    return {ok:false, note:"Its legs are waiting under Waiting to save"+(it.err?"; tap Try again there.":" and go when you have signal.")}; } }
+function plLegsTx(rows, fairs, extra){ return {append:{range:"Parlay_Legs!A1:A2000",first:1,rows:rows.length,max:2000,full:"Parlay_Legs is full past row 2000."},
+  writes:[{range:"Parlay_Legs!A{r}:P{rEnd}",values:rows},{range:"Parlay_Legs!S{r}:S{rEnd}",values:fairs.map(f=>[f>0&&f<1?Math.round(f*10000)/10000:""])}].concat(extra||[])}; }   // S = Pinnacle no-vig chance when bet
+async function saveChange(kind,key,label,tx,then){
   tx.id=tx.id||txId();
   const offlineNow=typeof navigator!=="undefined"&&navigator.onLine===false;
   if(offlineNow&&!canQueue()) throw {message:"there's no signal right now, so this can't save yet. Try again once you're back online.",code:"offline"};
-  const keep=()=>{ queue=queue.filter(x=>x.id!==tx.id).concat([{id:tx.id,kind,key,label,tx,at:Date.now()}]); store.set("queue",queue); renderQueue(); return {queued:true}; };
+  const keep=()=>{ queue=queue.filter(x=>x.id!==tx.id).concat([{id:tx.id,kind,key,label,tx,at:Date.now(),then:then||null}]); store.set("queue",queue); renderQueue(); return {queued:true}; };
   if(offlineNow) return keep();
   try{ return await runTx(tx); }
   catch(e){ if(isOffline(e)&&canQueue()) return keep(); throw e; }
@@ -1253,7 +1265,9 @@ async function flushQueue(){
   qBusy=true; renderQueue(); let did=0;
   for(const it of queue.slice()){
     if(it.err) continue;
-    try{ await runTx(it.tx); queue=queue.filter(x=>x.id!==it.id); did++; }
+    try{ const res=await runTx(it.tx); queue=queue.filter(x=>x.id!==it.id); did++;
+      if(it.then&&res&&res.row){ const nx=legsItem(it.then,it.tx.id,res.row,it.label); queue.push(nx); store.set("queue",queue);   // the bet saved: now its legs
+        try{ await runTx(nx.tx); queue=queue.filter(x=>x.id!==nx.id); }catch(e2){ if(isOffline(e2)){ store.set("queue",queue); break; } nx.err=errText(e2); } } }
     catch(e){ if(isOffline(e)) break; it.err=errText(e); }
     store.set("queue",queue);
   }
@@ -1705,9 +1719,10 @@ function betTx(o,p,second){
     writes.push({range:`Sharp_Scan!${second?"X":"T"}{f}`,values:[[true]],optional:true}); }
   return tx;
 }
-async function logBet(o,p,second){
-  const res=await saveChange("bet",p?pickKey(p):"other",o.sel+" "+amer(o.odds)+" at "+o.book+", "+m2(o.stake),betTx(o,p,second));
+async function logBet(o,p,second,then){
+  const tx=betTx(o,p,second), res=await saveChange("bet",p?pickKey(p):"other",o.sel+" "+amer(o.odds)+" at "+o.book+", "+m2(o.stake),tx,then);
   if(!res.queued){ const back=(res.back||[])[0]||[]; if(!back[0]||back[0][0]!==o.matchup) throw {message:"the new Wagers row didn't read back as expected"}; }
+  if(then&&!res.queued&&res.row){ const lg=await saveLegs(then,tx.id,res.row,o.sel); return Object.assign({},res,{legsOk:lg.ok, legsNote:lg.note||""}); }
   return res;
 }
 let openView=store.get("openView","all");
@@ -1930,6 +1945,12 @@ function hedgeKsText(leg, ks){
   if(ms.every(v=>v<0)) return "the "+mine+" lose by "+(-ms[ms.length-1])+" to "+(-ms[0]);
   return "the "+mine+" finish between "+one(ms[0])+" and "+one(ms[ms.length-1]);
 }
+// football margins land on 3 and 7 (and 10, 14) far more often than the smooth estimate assumes (review fix, Dec 28 2026): a note when a
+// middle, gap or push in a football spread hedge sits on one of them, since its chance is then likely higher than shown
+const HEDGE_KEYS=[3,7,10,14];
+function hedgeKeyNote(leg, extra){ if(!(leg&&leg.market==="Spread"&&["nfl","ncaaf"].includes(String(leg.sport||"").toLowerCase()))) return "";
+  const ks=[...new Set((extra||[]).flatMap(x=>x.ks||[]).map(k=>Math.abs(k)).filter(k=>HEDGE_KEYS.includes(k)))].sort((a,b)=>a-b); if(!ks.length) return "";
+  return "Football games end on margins of "+ks.join(" and ")+" far more often than this estimate assumes, so the result"+(ks.length>1?"s":"")+" above that land"+(ks.length>1?"":"s")+" on "+(ks.length>1?"them":"it")+" are likely more common than shown."; }
 function hedgePct(p){ return (Math.round(p*1000)/10).toFixed(1)+"%"; }
 function hMoney(n){ return (Math.abs(n)<0.005?"$":n<0?"-$":"+$")+Math.abs(n).toFixed(2); }
 // the other side's prices at your books from the last scan (Pinnacle_Lines; main lines only), best first
@@ -2065,6 +2086,7 @@ function hedgeCard(w, st){
       const p=el("p",both?"mu":"wait"); p.style.margin="8px 0 0";
       p.textContent=(both?"Middle: ":none?"Gap: ":"")+"if "+when+", "+what+" ("+hMoney(x.net)+(x.p!=null?", about "+hedgePct(x.p)+" likely":"")+").";
       out.append(p); });
+    { const kn=hedgeKeyNote(leg,r.extra); if(kn){ const p=el("p","mu",kn); p.style.margin="8px 0 0"; out.append(p); } }
     if(r.known&&r.evRide!=null){
       const diff=r.evHedge-r.evRide, v=el("p",null); v.style.margin="10px 0 0";
       if(!(H>0)) v.textContent="Riding is worth "+hMoney(r.evRide)+" on average.";
@@ -2080,6 +2102,24 @@ function hedgeCard(w, st){
 }
 let payForm=null, cashForm=null, resForm=null, frame="today", dayOpen={}, hBook=store.get("hBook","all"), hRes=store.get("hRes","all"), hSport=store.get("hSport","all");
 // Cash out on an open bet (edit=false), or change the amount on one already cashed out (edit=true, from History)
+// what a bet is worth right now at Pinnacle's no-vig prices (review fix, Dec 28 2026), to show how much a cash out offer keeps: the chance it still
+// wins x what it pays back if it wins (cash stake x odds, plus winnings on a bonus part). Only when every leg not yet won is a game line on
+// Pinnacle_Lines for a game that hasn't started; null otherwise (live games, props, a pushed leg, a line Pinnacle doesn't show).
+function cashOutFair(w, rows, legsBy, nowMs){
+  const d=toDec(num(w.odds)); if(!(d>1)) return null; const t=nowMs||Date.now(), R=rows||boostPinRows||[], cs=cashStake(w);
+  const back=cs*d+Math.max(0,(w.stake||0)-cs)*(d-1), ls=(legsBy||hLegs||{})[w.row], n=x=>String(x||"").trim().toLowerCase();
+  let p=1;
+  if(ls&&ls.length){ for(const l of ls){ const res=n(l.result); if(res==="win") continue; if(res==="loss") return {p:0, fair:0}; if(res) return null;
+      if(!PB_GAME_MKTS.includes(l.market)||!(l.startMs>t)) return null;
+      const r=R.find(x=>String(x.event)===String(l.event)&&x.market===l.market&&n(x.side)===l.side&&(l.market==="Moneyline"||sameLine(num(x.line),l.line)));
+      if(!r||!(r.fair>0&&r.fair<1)) return null; p*=r.fair; } }
+  else{ const mk=String(w.market||"").trim(), ln=num(w.line); if(!PB_GAME_MKTS.includes(mk)) return null;
+    const r=R.find(x=>x.market===mk&&n(x.matchup)===n(w.matchup)&&n(cleanSel(x.sel,mk))===n(w.sel)&&(mk==="Moneyline"||(ln!=null&&pinRowLine(x)===ln)));
+    if(!r||!(Date.parse(r.startUtc)>t)||!(r.fair>0&&r.fair<1)) return null; p=r.fair; }
+  return {p, fair:Math.round(p*back*100)/100};
+}
+function cashKeepText(paid, fv){ if(!fv||!(fv.fair>0)) return ""; const k=(1-paid/fv.fair)*100;
+  return " Fair value now is about $"+fv.fair.toFixed(2)+" at Pinnacle's no-vig prices, so the book "+(k>=0?"keeps about "+k.toFixed(1)+"% of it.":"pays about "+(-k).toFixed(1)+"% more than that."); }
 function cashOutForm(w, edit){
   const stake=cashStake(w), f=el("form","log"), pay=inp("Amount the book paid you ($)",edit&&w.cashOut!=null?String(w.cashOut):"","decimal");
   pay.classList.add("full");
@@ -2090,15 +2130,15 @@ function cashOutForm(w, edit){
   const i=pay.querySelector("input");
   const preview=()=>{ const p=readPaid(i.value);
     if(p==null){ note.textContent="Enter the total the book paid back when you cashed out. Your cash stake was $"+stake.toFixed(2)+(w.bonus>0&&stake>0?" (the "+m2(w.bonus)+" bonus part doesn't count against it).":w.bonus>0?" (it was all bonus bet).":"."); return; }
-    const pr=cashOutProfit(w,p); note.textContent="Profit "+(pr<0?"-$":"+$")+Math.abs(pr).toFixed(2)+" on your $"+stake.toFixed(2)+" cash stake."; };
-  i.oninput=preview; preview();
+    const pr=cashOutProfit(w,p); note.textContent="Profit "+(pr<0?"-$":"+$")+Math.abs(pr).toFixed(2)+" on your $"+stake.toFixed(2)+" cash stake."+cashKeepText(p,cashOutFair(w)); };
+  i.oninput=preview; preview(); boostLoadPin().then(()=>{ if(f.isConnected) preview(); }).catch(()=>{});
   row.append(save,cancel); f.append(pay,note,row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return;
     const p=readPaid(i.value); if(p==null){ msg.textContent="Enter the amount paid, like 52.40."; return; }
     busy=true; save.disabled=cancel.disabled=true; msg.textContent="Saving…";
     try{
       const rg=`Wagers!E${w.row}:L${w.row}`, chg="that row changed on the sheet. Tap Refresh.";
-      const writes=[{range:`Wagers!AA${w.row}`,values:[[p]]}];
+      const fv=cashOutFair(w), writes=[{range:`Wagers!AA${w.row}`,values:[[p]]},{range:`Wagers!AG${w.row}`,values:[[fv?fv.fair:""]]}];   // AG = Cash Out Fair ($)
       if(!edit) writes.push({range:`Wagers!L${w.row}`,values:[["Cash Out"]]},{range:`Wagers!P${w.row}`,values:[[true]]});
       const res=await saveChange(edit?"cashedit":"settle",w.row,w.sel+": cash out "+m2(p),{
         checks:[...rowChecks(w,chg),{range:rg,col:7,is:edit?["Cash Out"]:["","Pending"],msg:edit?"Wagers no longer shows this bet as cashed out. Tap Refresh.":"Wagers already shows this bet as graded. Tap Refresh."}],
@@ -2198,7 +2238,7 @@ function resultProfit(w, res){   // the sheet's Profit formula (M), for the prev
 function resultNote(w, to, nowMs){ return "Hand "+new Date(nowMs).toLocaleString("en-US",{timeZone:"America/Phoenix",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})+": changed "+(w.result==="Cash Out"?"Cash Out":w.result)+" to "+to+" in EdgeHound"; }
 function resultWrites(w, to, nowMs){
   const r=w.row, out=[{range:`Wagers!L${r}`,values:[[to]]},{range:`Wagers!P${r}`,values:[[to!=="Pending"]]}];
-  if(w.result==="Cash Out") out.push({range:`Wagers!AA${r}`,values:[[""]]});
+  if(w.result==="Cash Out") out.push({range:`Wagers!AA${r}`,values:[[""]]},{range:`Wagers!AG${r}`,values:[[""]]});
   out.push({range:`Wagers!AD${r}`,values:[[resultNote(w,to,nowMs)]]});
   return out; }
 function resultForm(w){
@@ -2318,7 +2358,14 @@ const PL_KINDS=[["single","Single bet"],["parlay","Parlay"],["sgp","Same game pa
 let plSaved=store.get("parlay",{}), addKind=PL_KINDS.some(k=>k[0]===plSaved.kind)?plSaved.kind:"single", plLegs=Array.isArray(plSaved.legs)?plSaved.legs:[];
 function plSave(){ const f=$("#addform"); store.set("parlay",{kind:addKind, legs:plLegs, game:f&&addKind==="sgp"?f.elements.matchup.value:(plSaved.game||"")}); }
 function legFromRow(r){ return {sel:cleanSel(r.sel,r.market), market:r.market, line:pinRowLine(r), odds:null, matchup:r.matchup, sport:r.sport,
-  start:pinStartLocal(r.start,Date.now()), fair:r.fair, pin:r.pin}; }
+  start:pinStartLocal(r.start,Date.now()), fair:r.fair, pin:r.pin, event:r.event, side:r.side, pinLine:r.line, startUtc:r.startUtc, pinSel:r.sel}; }
+// Parlay_Legs rows for a parlay logged on Other bet (review fix, Dec 28 2026; before, these parlays saved no legs): legs from the Pinnacle search
+// keep their game id, side and Pinnacle line, so the scan grades them and takes their closing line, and boost picks don't repeat them. Legs you
+// typed in go in as market "Other": the scan never grades those, so a parlay with one can only settle as a loss on its own.
+function plLegsRows(legs, o){ const logged=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
+  return legs.map((l,i)=>{ const pin=!!(l.event&&l.side&&PB_GAME_MKTS.includes(l.market)), t=pin?Date.parse(l.startUtc):NaN, od=num(l.odds);
+    return ["{W}", logged, o.book, amer(o.odds), i+1, pin?String(l.event):"", String(l.sport||"").toLowerCase(), String(l.matchup||""), pin?l.market:"Other", pin?String(l.side).toLowerCase():"",
+      pin&&num(l.pinLine)!=null?num(l.pinLine):"", pin?String(l.pinSel||l.sel):String(l.sel||""), od!=null&&Math.abs(od)>=100?amer(od):"", isFinite(t)?new Date(t).toISOString().slice(0,19)+"Z":"", "", ""]; }); }
 function plHas(l){ const k=plLegKey(l); return plLegs.some(x=>plLegKey(x)===k); }
 function plToggle(l){ const k=plLegKey(l); if(plHas(l)) plLegs=plLegs.filter(x=>plLegKey(x)!==k); else plLegs.push(l); plSync(); renderLegs(); }
 // Sport and game start follow the legs (you can still change them)
@@ -2412,9 +2459,10 @@ $("#addform").onsubmit=async ev=>{
   busy=true; m.textContent="Saving…";
   o.startSerial=startSerial;
   try{
-    const res=await logBet(o,null,false);
+    const then=multi?plLegsTx(plLegsRows(plLegs,o),plLegs.map(l=>l.fair)):null, typed=multi&&plLegs.some(l=>!(l.event&&l.side));
+    const res=await logBet(o,null,false,then);
     m.textContent=(res.queued?savedText(res,o.sel+" "+amer(o.odds)+" at "+o.book+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+"."):"Logged on Wagers, row "+res.row+(bonus>0?", with "+m2(bonus)+" as a bonus bet":"")+".")
-      +(multi?" Settle it in Open bets when it's over; the scan doesn't grade parlays.":"");
+      +(multi?(res.queued?" Its legs save right after it.":res.legsOk?" Its legs are saved, so the scan grades it"+(typed?" (a leg you typed in isn't graded, so settle it by hand if it wins)":"")+" and boost picks won't repeat its legs.":" "+res.legsNote):"");
     f.reset(); E.stake.value=unit; E.line.value=0; if(addPay) addPay.clear();
     if(multi){ plLegs=[]; plSaved.game=""; plSave(); renderLegs(); }
     busy=false; if(res.queued) renderAll(); else await load();
@@ -3214,7 +3262,7 @@ function pbLegsOk(b, keys, avoid, all){ return !avoid||!avoid.length||(pbExactOk
 // picks one (or none) per boost with no leg shared, best total first. A bet you swapped legs on keeps its legs. Escalators pick their own best EV.
 // A flat boost left out of the plan still shows its best bet from the legs that are left (under your bar, or nothing).
 const PB_CANDS=60;
-function pbValue(b, r){ const st=pbStake(r.ev,r.pay,b.maxBet); return st?r.ev*st:0; }
+function pbValue(b, r){ const st=pbBetFor(b,r); return st?r.ev*st:0; }
 // the search takes a moment on a phone, so the app keeps its last answer while nothing it reads has changed (same minute)
 let pbMemo=null;
 function pbAssign(boosts, legs, now, useSkips, ws, legsBy, escRows){
@@ -3233,12 +3281,15 @@ function pbAssignRun(boosts, legs, now, useSkips, ws, legsBy, escRows){ const op
     .sort((x,y)=>((y.c[0]||{}).v||0)-((x.c[0]||{}).v||0)||x.b.row-y.b.row);
   const rest=[]; for(let i=opts.length-1, t=0;i>=0;i--){ t+=(opts[i].c[0]||{}).v||0; rest[i]=t; }
   let bestTot=-1, bestPick=null, nodes=0; const pick=[], used=new Set();
+  // review fix (Dec 28 2026): start from a greedy plan (each boost in turn takes its best bet that shares no leg), so a search that stops at
+  // its step limit still returns a plan with no shared legs, at least as good as greedy
+  { const gu=new Set(); let gt=0; bestPick=opts.map(o=>{ const x=o.c.find(y=>!y.keys.some(k=>gu.has(k))); if(x){ x.keys.forEach(k=>gu.add(k)); gt+=x.v; } return x||null; }); bestTot=gt; }
   const walk=(i,tot)=>{ if(++nodes>400000) return; if(i===opts.length){ if(tot>bestTot+1e-9){ bestTot=tot; bestPick=pick.slice(); } return; }
     if(tot+rest[i]<=bestTot+1e-9) return;
     for(const x of opts[i].c){ if(tot+x.v+(rest[i+1]||0)<=bestTot+1e-9) break; if(x.keys.some(k=>used.has(k))) continue;
       x.keys.forEach(k=>used.add(k)); pick.push(x); walk(i+1,tot+x.v); pick.pop(); x.keys.forEach(k=>used.delete(k)); }
     pick.push(null); walk(i+1,tot); pick.pop(); };
-  walk(0,0);
+  walk(0,0); out.truncated=nodes>400000;
   const chosen=[]; opts.forEach((o,i)=>{ const x=bestPick&&bestPick[i]; if(x){ out.set(o.b.row,x.r); chosen.push(new Set(x.keys)); } });
   opts.forEach((o,i)=>{ if(!(bestPick&&bestPick[i])) out.set(o.b.row,pbBest(o.b,legs,now,useSkips?pbSkipSet(o.b):null,base.concat(chosen))); });
   out.forEach((v,k)=>out.set(k,pbSorted(v)));
@@ -3257,9 +3308,12 @@ function pbFair(x){ const t=Date.now(); if(x._fat&&t-x._fat<60e3) return x._fa; 
 // is capped at that amount for the suggested bet (Kyle: "add a max winning box when adding the boost ... If left blank it would calculate as if
 // there were no max")
 function pbScore(b, ls){ const tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null, pf=ls.reduce((t,x)=>t*pbFair(x),1), pd=ls.reduce((t,x)=>t*x.dec,1); if(tot&&pd<tot) return null;
-  const bp=pbEsc(b)?pbBoostAt(b,ls.length):(b.boost||0); let pay=1+(pd-1)*(1+bp/100), ev=pf*pay-1, capped=false;
-  if(b.maxWin>0){ const st=pbStake(ev,pay,b.maxBet); if(st&&st*(pd-1)*bp/100>b.maxWin){ pay=pd+b.maxWin/st; ev=pf*pay-1; capped=true; } }
-  return {score:ev, ev, pd, pay, pf, boostPct:bp, capped}; }
+  const bp=pbEsc(b)?pbBoostAt(b,ls.length):(b.boost||0), pay=1+(pd-1)*(1+bp/100), ev=pf*pay-1; let capped=false, capAt=null;
+  // review fix (Dec 28 2026): the price stays the full boosted price; with a Max extra winnings the suggested bet stops at capAt, the stake
+  // where the boost's extra reaches the cap (past it every extra dollar is paid at the plain price). Before, the bet was sized as if uncapped
+  // and then the price was cut, which showed too low an EV and still suggested a bet past the cap.
+  if(b.maxWin>0&&bp>0&&pd>1){ capAt=b.maxWin/((pd-1)*bp/100); const st=pbStake(ev,pay,b.maxBet); capped=!!(st&&st>capAt); }
+  return {score:ev, ev, pd, pay, pf, boostPct:bp, capped, capAt}; }
 // swap single legs (Dec 26 2026, Kyle: "sometimes there is only 1 leg I want to be different. Can we add a way that I can select which legs I want it
 // to provide a new suggestion for?"): tap legs on a boost bet, then Find new legs keeps the others and finds the best replacements for the tapped ones.
 // The swapped bet is pinned for that boost (pbPins, kept on this phone, priced fresh each time) and the legs swapped out aren't suggested for it again
@@ -3287,6 +3341,9 @@ function pbBest(b, legs, nowMs, skip, avoid, K){   // skip: leg sets (pbSig) ski
 function pbBoostNote(b, best){ return pbEsc(b)&&best?(best.boostPct!=null?best.boostPct:pbBoostAt(b,best.legs.length))+"% boost at "+best.legs.length+" legs · ":""; }
 function pbStake(ev, pay, cap){ if(!(ev>0)||!(pay>1)) return null; const lim=Math.min(...[cap,maxBet].filter(x=>x>0)); let s=Math.min((bankroll||3500)*0.5*ev/(pay-1), lim);
   s=s>=5?5*Math.round(s/5):Math.max(1,Math.floor(s)); return Math.max(1,Math.min(s,Math.floor(lim))); }
+// a boost bet's limit: the boost's max bet, and with a Max extra winnings the stake where the cap starts (pbScore capAt)
+function pbCapFor(b, r){ return Math.min(...[b&&b.maxBet, r&&r.capAt].filter(x=>x>0)); }
+function pbBetFor(b, r){ return r?pbStake(r.ev,r.pay,pbCapFor(b,r)):null; }
 function pbAllLegs(){ return pbGameLegs(boostPinRows).concat(pbProps||[]); }
 async function pbLoad(force){
   if(pbBusy||!mcp||(!force&&pbRows&&Date.now()-pbAt<3*60e3)) return; pbBusy=true; pbErr=""; renderPB();
@@ -3372,10 +3429,11 @@ function renderPB(){
     l.append(s); fl.append(l); box.append(fl); }
   const plan=legs.length?pbAssign(open,legs,now,false):new Map();
   // dollars first (Dec 27 2026): boosts whose bet is worth the most expected profit on top, then the rest by soonest expiry
-  const worth=b=>{ const r=plan.get(b.row); if(!r||!(r.ev*100>=BARS.parlayMin)) return 0; const st=pbStake(r.ev,r.pay,b.maxBet); return st?r.ev*st:0; };
+  const worth=b=>{ const r=plan.get(b.row); if(!r||!(r.ev*100>=BARS.parlayMin)) return 0; const st=pbBetFor(b,r); return st?r.ev*st:0; };
   const shown=open.filter(b=>pbFBook==="all"||bookKey(b.book)===pbFBook).sort((x,y)=>worth(y)-worth(x)||(x.expMs||Infinity)-(y.expMs||Infinity)||x.row-y.row);
   if(open.length&&!shown.length) box.append(el("p","empty","No open boosts at that book."));
   shown.forEach(b=>box.append(pbCard(b,legs,now,plan.get(b.row))));
+  if(plan.truncated) box.append(el("p","mu","There were too many ways to split legs between your boosts to check them all, so these picks are the best found, not surely the best overall."));
   if(pbMsg) box.append(el("p","ok",pbMsg));
   if(!pbForm){ const r=el("div","row"), a=el("button","btn alt","Add a boost"); a.type="button"; a.onclick=()=>{ pbForm=true; pbEdit=null; pbMsg=""; renderPB(); }; r.append(a);
     const rf=el("button","btn alt","Refresh prices"); rf.type="button"; rf.onclick=()=>pbLoad(true); r.append(rf); box.append(r); }
@@ -3403,7 +3461,7 @@ function pbPickList(now){
   const skipped=Object.keys(pbSkips).length;
   const plan=pbAssign(open,legs,now,true);
   open.forEach(b=>{ const best=plan.get(b.row); if(!best||!(best.pinned||best.ev*100>=BARS.parlayMin)) return;   // a bet you swapped legs on stays up
-    out.push({b, best, stake:pbStake(best.ev,best.pay,b.maxBet)}); });
+    out.push({b, best, stake:pbBetFor(b,best)}); });
   // dollars first (Dec 27 2026): the bet worth the most expected profit on top
   out.sort((x,y)=>(y.best.ev*(y.stake||0))-(x.best.ev*(x.stake||0))||(x.b.expMs||Infinity)-(y.b.expMs||Infinity));
   return {list:out, skipped, open:open.length};
@@ -3439,7 +3497,7 @@ function pbLegList(b, best, redraw){
       if(!nb){ m.textContent="No other leg fits this boost right now without repeating one of your bets."; return; }
       pbNoLegs[key]=[...new Set((pbNoLegs[key]||[]).concat(best.legs.filter((x,j)=>tap.has(j)).map(pbLegKey)))]; store.set("pbNoLegs",pbNoLegs);
       pbPins[key]=nb.legs.map(pbLegId); store.set("pbPins",pbPins); tap.clear();
-      if(pbLog&&pbLog.row===b.row) pbLog={row:b.row, best:nb, stake:pbStake(nb.ev,nb.pay,b.maxBet)};
+      if(pbLog&&pbLog.row===b.row) pbLog={row:b.row, best:nb, stake:pbBetFor(b,nb)};
       renderPicks(); renderPB(); };
     r.append(go,cl); w.append(r,m); }
   else if(multi) w.append(el("div","mu","Tap a leg to swap just that one."));
@@ -3450,7 +3508,7 @@ function pbPickCard(x){
   c.append(el("div","sel",pbHead(b)));
   c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):"")+(b.note?" · "+b.note:"")));
   c.append(pbLegList(b,best,()=>renderPicks()));
-  c.append(el("div","ok",pbBoostNote(b,best)+(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(x.stake?" · bet $"+x.stake+" · expected profit "+m2(best.ev*x.stake):"")+(best.capped?" · max winnings reached":"")));
+  c.append(el("div","ok",pbBoostNote(b,best)+(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(x.stake?" · bet $"+x.stake+" · expected profit "+m2(best.ev*x.stake):"")+(best.capped?" · bet held to the $"+b.maxWin+" max extra winnings, so all of it gets the boost":"")));
   const r=el("div","row"), lg=el("button","btn","Log this bet"), sk=el("button","btn alt","Skip");
   lg.type=sk.type="button";
   lg.onclick=()=>{ pbLog={row:b.row, best, stake:x.stake}; pbMsg=""; showView("boost"); renderBoost(); renderPB();
@@ -3469,9 +3527,9 @@ function pbCard(b, legs, now, planned){
   const chosen=pbLog&&pbLog.row===b.row&&pbLog.best?pbLog.best:null, best=chosen||(planned!==undefined?planned:(legs.length?pbBest(b,legs,now):null));
   if(!best&&legs.length&&pbBest(b,legs,now)) c.append(el("div","mu","Its best bets would repeat one of your open bets or the pick for another of your boosts, and nothing different fits right now. The next scan checks again."));
   else if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):pbGameWhy(b,legs)||"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
-  else { const stake=pbStake(best.ev,best.pay,b.maxBet), good=best.ev*100>=BARS.parlayMin;
+  else { const stake=pbBetFor(b,best), good=best.ev*100>=BARS.parlayMin;
     c.append(pbLegList(b,best,()=>renderPB()));
-    c.append(el("div",good?"ok":"mu",pbBoostNote(b,best)+(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?" · bet $"+stake+" · expected profit "+m2(best.ev*stake):"")+(best.capped?" · max winnings reached":"")+(good?"":" (under your "+BARS.parlayMin+"% bar)")));
+    c.append(el("div",good?"ok":"mu",pbBoostNote(b,best)+(best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":"")+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?" · bet $"+stake+" · expected profit "+m2(best.ev*stake):"")+(best.capped?" · bet held to the $"+b.maxWin+" max extra winnings, so all of it gets the boost":"")+(good?"":" (under your "+BARS.parlayMin+"% bar)")));
     if(good&&!chosen){ const r=el("div","row"), lg=el("button","btn","Log this bet"); lg.type="button"; lg.onclick=()=>{ pbLog={row:b.row, best, stake}; renderPB(); }; r.append(lg); c.append(r); }
     if(pbLog&&pbLog.row===b.row) c.append(pbLogForm(b,pbLog)); }
   if(pbEdit===b.row){ c.append(pbAddForm(b)); return c; }
@@ -3494,7 +3552,7 @@ function pbLogForm(b, lg){
   const live=el("p","full"), oi=odds.querySelector("input"), si=stake.querySelector("input"); let stakeMine=false;
   const recheck=()=>{ const o=num(oi.value); live.textContent=""; live.className="full";
     if(!(o&&Math.abs(o)>=100)||!(lg.best.pf>0)) return;
-    const pay=toDec(o), ev=lg.best.pf*pay-1, st=pbStake(ev,pay,b.maxBet), good=ev*100>=BARS.parlayMin;
+    const pay=toDec(o), ev=lg.best.pf*pay-1, st=pbStake(ev,pay,pbCapFor(b,lg.best)), good=ev*100>=BARS.parlayMin;
     live.className="full "+(good?"ok":ev>0?"mu":"err");
     live.textContent="At "+amer(o)+": EV "+edgeTxt(ev*100)+(good?(st?" · bet $"+st:""):ev>0?" · under your "+BARS.parlayMin+"% bar, so skipping it is fine":" · this price loses money on average, so it isn't worth betting")+".";
     if(!stakeMine) si.value=good&&st?String(st):""; };
@@ -3518,8 +3576,8 @@ function pbLogForm(b, lg){
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return; const o=num(val(odds)), st=num(val(stake));
     if(!(o&&Math.abs(o)>=100)){ msg.textContent="Enter odds like +350."; return; } if(!(st>0)){ msg.textContent="Enter a stake."; return; }
     busy=true; save.disabled=true; msg.textContent="Saving…";
-    try{ const res=await pbSaveBet(b, lg.best.legs, o, st, 0); pbLog=null; busy=false; pbMsg=res.queued?"Saved on this phone; it goes to Wagers when you're back online (the legs and the used mark need signal, so check them then).":"Logged: "+b.book+" "+(single?pbLegText(lg.best.legs[0]):lg.best.legs.length+"-leg parlay")+" at "+amer(o)+", "+m2(st)+". Boost marked used.";
-      b.status=res.queued?b.status:"Used"; renderPB(); load(); }
+    try{ const res=await pbSaveBet(b, lg.best.legs, o, st, 0); pbLog=null; busy=false; pbMsg=res.queued?"Saved on this phone; it goes to Wagers when you're back online, and its legs and the used mark right after.":"Logged: "+b.book+" "+(single?pbLegText(lg.best.legs[0]):lg.best.legs.length+"-leg parlay")+" at "+amer(o)+", "+m2(st)+"."+(res.legsOk?" Boost marked used.":" "+res.legsNote);
+      b.status=res.legsOk?"Used":b.status; renderPB(); load(); }
     catch(e){ busy=false; msg.textContent=errText(e)+partNote(); save.disabled=false; } };
   return f;
 }
@@ -3537,16 +3595,17 @@ async function pbSaveBet(b, legs, odds, stake, bonus){
   const pfAll=legs.length&&legs.every(x=>x.fair>0&&x.fair<1)?legs.reduce((t,x)=>t*x.fair,1):null, oN=num(odds);
   if(pfAll&&oN&&Math.abs(oN)>=100) writes.push({range:"Wagers!AE{r}",values:[[Math.round((pfAll*toDec(oN)-1)*10000)/100]]});
   if(Number(b.boost)>0) writes.push({range:"Wagers!AF{r}",values:[[pbBoostAt(b,legs.length)]]});   // an escalator's boost at this leg count
-  const res=await saveChange("bet","boost"+(b.row||"bonus"),o.sel+" "+amer(odds)+" at "+o.book+", "+m2(stake),{append:{range:"Wagers!A1:A5000",first:1,max:5000,full:"Wagers is full past row 5000."},writes,readBack:["Wagers!E{r}:F{r}"]});
-  if(res.queued||!res.row) return res;
+  // its legs, the boost's Used mark and the escalator row are a second step, built now with "{W}" for the Wagers row, so a bet saved with no
+  // signal still gets them once it goes in (review fix, Dec 28 2026; before, an offline save never wrote them)
   const logged=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
-  const rows=legs.map((x,i)=>[res.row, logged, o.book, amer(odds), i+1, x.event, x.sport, x.matchup, x.market, x.side, x.line, x.prop?x.player:x.sel, amer(x.us), new Date(x.startMs).toISOString().slice(0,19)+"Z", "", ""]);
-  const w2=[{range:"Parlay_Legs!A{r}:P{rEnd}",values:rows},{range:"Parlay_Legs!S{r}:S{rEnd}",values:legs.map(x=>[x.fair>0&&x.fair<1?Math.round(x.fair*10000)/10000:""])}];   // S = Pinnacle no-vig chance when bet
-  if(b.row) w2.push({range:`${PB_TAB}!K${b.row}`,values:[["Used"]]});
-  if(b.row&&pbEsc(b)) w2.push({range:`${PB_TAB}!Y${b.row}`,values:[[res.row]]});   // so flat boosts know this bet's legs came from an escalator
-  try{ await runTx({append:{range:"Parlay_Legs!A1:A2000",first:1,rows:rows.length,max:2000,full:"Parlay_Legs is full past row 2000."},writes:w2}); }
-  catch(e){ throw {message:"the bet is on Wagers (row "+res.row+"), but its legs didn't save ("+errText(e)+"), so it won't get a CLV."}; }
-  return res;
+  const rows=legs.map((x,i)=>["{W}", logged, o.book, amer(odds), i+1, x.event, x.sport, x.matchup, x.market, x.side, x.line, x.prop?x.player:x.sel, amer(x.us), x.startMs?new Date(x.startMs).toISOString().slice(0,19)+"Z":"", "", ""]);
+  const extra=[]; if(b.row) extra.push({range:`${PB_TAB}!K${b.row}`,values:[["Used"]]});
+  if(b.row&&pbEsc(b)) extra.push({range:`${PB_TAB}!Y${b.row}`,values:[["{W}"]]});   // so flat boosts know this bet's legs came from an escalator
+  const then=plLegsTx(rows,legs.map(x=>x.fair),extra), betId=txId();
+  const res=await saveChange("bet","boost"+(b.row||"bonus"),o.sel+" "+amer(odds)+" at "+o.book+", "+m2(stake),{id:betId,append:{range:"Wagers!A1:A5000",first:1,max:5000,full:"Wagers is full past row 5000."},writes,readBack:["Wagers!E{r}:F{r}"]},then);
+  if(res.queued||!res.row) return res;
+  const lg=await saveLegs(then,betId,res.row,o.sel);   // never throws once the bet is on Wagers, so a retry can't log it twice
+  return Object.assign({},res,{legsOk:lg.ok, legsNote:lg.note||""});
 }
 // eb = a saved boost to change (Dec 26 2026, Kyle: "the ability to adjust a boost that I have added if I made a mistake on entry rather than
 // having to remove it and re-enter it"): the same form, filled in; Save changes rewrites that row's settings and keeps its added time, status
@@ -3635,7 +3694,7 @@ function pbBonusCard(legs, now){
     out.append(el("p","mu","A typical bonus bet keeps 60-70% of its face value at the best prices. Prices over +1100 are left out."));
     if(a>0){ const r=el("div","row"), go=el("button","btn","Log this bonus bet"), msg=el("div"); go.type="button";
       go.onclick=async()=>{ if(busy) return; busy=true; msg.textContent="Saving…";
-        try{ const res=await pbSaveBet({book:bk.value, boost:0}, best.legs, decToAmer(best.pd), a, a); busy=false; pbMsg=res.queued?"Bonus bet saved on this phone; it goes to Wagers when you're back online.":"Logged the "+m2(a)+" bonus bet at "+bk.value+"."; renderPB(); load(); }
+        try{ const res=await pbSaveBet({book:bk.value, boost:0}, best.legs, decToAmer(best.pd), a, a); busy=false; pbMsg=res.queued?"Bonus bet saved on this phone; it goes to Wagers when you're back online.":"Logged the "+m2(a)+" bonus bet at "+bk.value+"."+(res.legsOk?"":" "+res.legsNote); renderPB(); load(); }
         catch(e){ busy=false; msg.textContent=errText(e); } };
       r.append(go); out.append(r,msg); } };
   [bk,amt.querySelector("input"),lg.querySelector("select")].forEach(x=>{ x.addEventListener("change",run); x.addEventListener("input",run); }); run();
@@ -3957,8 +4016,10 @@ $("#nextscan").onclick=()=>{ showView("scans"); renderScans(); window.scrollTo(0
 setInterval(()=>{ if(!document.hidden) tickScans(); },15000);
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) tickScans(); });
 focusPick=readFocus(location.hash); if(focusPick){ try{ history.replaceState(null,"",location.pathname+location.search); }catch(e){} }
-window.addEventListener("hashchange",()=>{ const k=readFocus(location.hash); if(!k) return; focusPick=k; focusDone=false; showView("picks"); renderPicks(); window.scrollTo(0,0); });
-if(location.hash==="#scans") showView("scans"); else if(location.hash==="#money") showView("money"); else if(location.hash==="#open") $("#t-open").click(); else if(location.hash==="#add") $("#t-add").click(); else if(location.hash==="#stats") $("#t-stats").click(); else if(location.hash==="#hist") $("#t-hist").click(); else if(location.hash==="#boost") $("#t-boost").click();
+// a view opens from a link, also while the app is already open (a tapped boost alert; review fix, Dec 28 2026, before only pick links did)
+function openHashView(h){ if(h==="#scans") showView("scans"); else if(h==="#money") showView("money"); else if(h==="#open") $("#t-open").click(); else if(h==="#add") $("#t-add").click(); else if(h==="#stats") $("#t-stats").click(); else if(h==="#hist") $("#t-hist").click(); else if(h==="#boost") $("#t-boost").click(); else return false; return true; }
+window.addEventListener("hashchange",()=>{ const k=readFocus(location.hash); if(!k){ if(openHashView(location.hash)) window.scrollTo(0,0); return; } focusPick=k; focusDone=false; showView("picks"); renderPicks(); window.scrollTo(0,0); });
+openHashView(location.hash);
 // open straight away with what this phone saw last time; the sheet is read again right after
 { let sn=null; try{ sn=JSON.parse(localStorage.getItem("btp.snap")||"null"); }catch(e){}
   if(sn&&sn.scan){ try{ applyData(sn,true); renderAll(); }catch(e){ fresh=null; } } }

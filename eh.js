@@ -32,9 +32,15 @@
     var r;
     try { r = await fetch(c.url, { method: "POST", body: JSON.stringify({ key: c.key, tool: tool, input: input }) }); }
     catch (e) { throw { message: "couldn't reach your Google script. Check your signal and tap Refresh.", code: "offline" }; }
-    var p;
-    try { p = await r.json(); }
-    catch (e) { throw { message: "your Google script sent back something unexpected. Check its web address under Connection." }; }
+    var p, txt = "";
+    try { txt = await r.text(); } catch (e) { txt = ""; }
+    try { p = JSON.parse(txt); }
+    catch (e) {
+      // review fix (Dec 28 2026): when Google limits the script it answers with a web page, not JSON; say so instead of blaming the address
+      if (/too many times|quota|rate limit|exceeded/i.test(txt)) throw { message: "Google is limiting your script for a few minutes (too many requests). Tap Refresh in a little while.", code: "quota" };
+      if (!r.ok) throw { message: "your Google script answered with an error (HTTP " + r.status + "). Tap Refresh in a little while; if it keeps happening, check its web address under Connection.", code: "http" };
+      throw { message: "your Google script sent back something unexpected. Check its web address under Connection." };
+    }
     if (p && p.error) throw { message: p.error, code: p.code };
     return p || {};
   }
@@ -231,7 +237,9 @@
       var d = e.data || {};
       if (d.eh !== "pick" || typeof d.url !== "string") return;
       var h = d.url.split("#")[1] || "";
-      if (/^pick=[^#]+$/.test(h)) location.hash = "#" + h;
+      // review fix (Dec 28 2026): boost alerts (#boost) and the other views open too, not only picks
+      if (!/^(pick=[^#]+|boost|open|scans|money|add|stats|hist)$/.test(h)) return;
+      if (location.hash === "#" + h && typeof window.openHashView === "function") window.openHashView("#" + h); else location.hash = "#" + h;
     });
   }
 

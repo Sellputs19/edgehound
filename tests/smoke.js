@@ -248,8 +248,23 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(t3==="CLV -2.50% · EV when bet +8.20%","parlay CLV and EV, no close price: "+t3); }
   { // Dec 27 2026 boost upgrades: max winnings cap, shaky fair prices, recheck on Log this bet, Stats by book and type
     const L2=[0,1,2].map(i=>({event:"m"+i,market:"Moneyline",sel:"T"+i,matchup:"A"+i+" @ H"+i,book:"FanDuel",us:150,dec:2.5,fair:0.45,startMs:now+3*3600e3,sport:"nba",prop:false}));
-    const r0=w.pbScore({boost:50,nmin:3,nmax:3,maxBet:100},L2), r1=w.pbScore({boost:50,nmin:3,nmax:3,maxBet:100,maxWin:5},L2);
-    a.ok(r0&&r1&&r1.capped&&r1.pay<r0.pay&&!r0.capped,"max extra winnings caps the boost: "+(r0&&r0.pay.toFixed(2))+" vs "+(r1&&r1.pay.toFixed(2)));
+    const r0=w.pbScore({boost:50,nmin:3,nmax:3,maxBet:100},L2), r1=w.pbScore({boost:50,nmin:3,nmax:3,maxBet:100,maxWin:50},L2);
+    // review fix Dec 28 2026: the price stays the full boost and the bet stops where the cap starts (capAt)
+    const b1={boost:50,nmin:3,nmax:3,maxBet:100,maxWin:50}, st1=w.pbBetFor(b1,r1);
+    a.ok(r0&&r1&&r1.capped&&!r0.capped&&Math.abs(r1.pay-r0.pay)<1e-9&&Math.abs(r1.ev-r0.ev)<1e-9,"max extra winnings keeps the full boosted price: "+(r0&&r0.pay.toFixed(2))+" vs "+(r1&&r1.pay.toFixed(2)));
+    a.ok(r1.capAt>0&&st1>=1&&st1<=Math.max(1,Math.floor(r1.capAt))&&st1*(r1.pd-1)*0.5<=50+1e-9,"capped bet held to the cap: $"+st1+" (cap starts at $"+(r1.capAt||0).toFixed(2)+")");
+    a.ok(w.pbBetFor({boost:50,nmin:3,nmax:3,maxBet:100},r0)===w.pbStake(r0.ev,r0.pay,100),"no cap: same bet as before");
+    // review fix: football key numbers in hedge notes, cash out fair value, Other-bet parlay legs, {W} fill
+    a.ok(/3 and 7/.test(w.hedgeKeyNote({market:"Spread",sport:"nfl"},[{ks:[3,-7,5]}])),"key-number note on an NFL middle");
+    a.ok(w.hedgeKeyNote({market:"Spread",sport:"nba"},[{ks:[3]}])===""&&w.hedgeKeyNote({market:"Total",sport:"nfl"},[{ks:[7]}])==="","no key-number note outside football spreads");
+    const pinR=[{event:"e1",market:"Moneyline",side:"home",line:"",fair:0.6,sel:"Hawks",matchup:"Nets @ Hawks",startUtc:new Date(now+3600e3).toISOString()}];
+    const fv=w.cashOutFair({row:9001,odds:300,stake:50,bonus:0,market:"Parlay"},pinR,{9001:[{market:"Moneyline",event:"e1",side:"home",line:null,result:"",startMs:now+3600e3},{market:"Spread",result:"Win"}]},now);
+    a.ok(fv&&Math.abs(fv.p-0.6)<1e-9&&Math.abs(fv.fair-120)<0.01,"cash out fair value: one leg won, one left at 60%: $"+(fv&&fv.fair));
+    a.ok(w.cashOutFair({row:9002,odds:300,stake:50,market:"Parlay"},pinR,{9002:[{market:"Moneyline",event:"e1",side:"home",result:"",startMs:now-60e3}]},now)===null,"no fair value once the game started");
+    a.ok(/keeps about 16\.7%/.test(w.cashKeepText(100,{fair:120})),"what the book keeps: "+w.cashKeepText(100,{fair:120}));
+    const lr=w.plLegsRows([{sel:"Hawks",market:"Moneyline",event:"e1",side:"home",pinLine:"",startUtc:new Date(now+3600e3).toISOString(),sport:"nba",matchup:"Nets @ Hawks",odds:-120,fair:0.6},{sel:"Typed leg",market:"Other"}],{book:"FanDuel",odds:250});
+    a.ok(lr.length===2&&lr[0][0]==="{W}"&&lr[0][5]==="e1"&&lr[0][8]==="Moneyline"&&lr[0][9]==="home"&&lr[1][8]==="Other"&&lr[1][5]==="","Other-bet parlay legs: Pinnacle leg keeps its game, typed leg is Other");
+    const fw=w.fillW({writes:[{values:[["{W}","x"]]},{values:[["{W}"]]}]},77); a.ok(fw.writes[0].values[0][0]===77&&fw.writes[1].values[0][0]===77,"{W} filled with the Wagers row");
     a.ok(w.pbShaky({sport:"ncaab",startMs:now+3600e3}).length===1&&w.pbShaky({sport:"nba",startMs:now+20*3600e3}).length===1&&!w.pbShaky({sport:"nba",startMs:now+3600e3}).length,"shaky fair prices flagged");
     click($("#t-stats")); await sleep(100); click($("#st-sec-boost")); await sleep(300);
     const sb=($("#statsview")||$("#stats")||d.body).textContent; a.ok(!/Boosted bets by book/.test(sb)||/Boosted bets by boost type/.test(sb),"stats boost tables"); }
