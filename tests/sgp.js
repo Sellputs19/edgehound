@@ -107,6 +107,12 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   const n0=writes.length; click([...$("#pbview").querySelectorAll("button")].find(b=>b.textContent==="Add a boost")); await sleep(50);
   const af=$("#pbview form.log"), ks=af.querySelector("select[id$='kind']"); ks.value="sgp"; ks.dispatchEvent(new w.Event("change")); await sleep(10);
   a.ok(/barely move together/.test(af.textContent),"SGP note shows");
+  { const lab=t=>[...af.querySelectorAll("label")].find(l=>l.textContent.startsWith(t)), nm=lab("Legs needed"), mx=lab("Most legs");
+    a.ok(nm&&!nm.classList.contains("hidden")&&mx&&!mx.classList.contains("hidden"),"SGP shows legs needed and most legs");
+    a.strictEqual(nm.querySelector("input").value,"2","SGP legs default 2");
+    type([...af.querySelectorAll("label")].find(l=>/Boost \(%\)/.test(l.textContent)).querySelector("input"),"30");
+    type(nm.querySelector("input"),"3"); af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(50);
+    a.ok(/only as a 2-leg pair/.test(af.textContent),"3-leg SGP refused with a reason"); type(nm.querySelector("input"),"2"); }
   type([...af.querySelectorAll("label")].find(l=>/Boost \(%\)/.test(l.textContent)).querySelector("input"),"30");
   af.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
   const nw=writes.slice(n0).find(x=>/^Parlay_Boosts!A\d+:Z\d+$/.test(x.range)); console.log("NEW:",JSON.stringify(nw&&nw.values));
@@ -114,11 +120,19 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   { const n1=writes.length; click([...$("#pbview").querySelectorAll("button")].find(b=>b.textContent==="Add a boost")); await sleep(50);
     const f2=$("#pbview form.log"), k2=f2.querySelector("select[id$='kind']"); k2.value="sgpx"; k2.dispatchEvent(new w.Event("change")); await sleep(10);
     a.ok(/the pair plus one more/.test(f2.textContent),"SGPx note");
+    { const nm=[...f2.querySelectorAll("label")].find(l=>l.textContent.startsWith("Legs needed")), mx=[...f2.querySelectorAll("label")].find(l=>l.textContent.startsWith("Most legs"));
+      a.ok(!nm.classList.contains("hidden")&&!mx.classList.contains("hidden"),"SGPx shows legs needed and most legs"); a.strictEqual(nm.querySelector("input").value,"3","SGPx legs default 3");
+      type(mx.querySelector("input"),"5"); }
     type([...f2.querySelectorAll("label")].find(l=>/Boost \(%\)/.test(l.textContent)).querySelector("input"),"25");
     f2.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
     const x2=writes.slice(n1).find(x=>/^Parlay_Boosts!A\d+:Z\d+$/.test(x.range)); console.log("NEWX:",JSON.stringify(x2&&x2.values));
-    a.ok(x2&&x2.values[0][18]==="SGPx"&&x2.values[0][3]===3,"SGPx boost saved"); }
-  a.ok(nw&&nw.values[0][18]==="SGP"&&nw.values[0][3]===2&&nw.values[0][4]===2&&nw.values[0][19]==="Props","SGP boost saved");
+    a.ok(x2&&x2.values[0][18]==="SGPx"&&x2.values[0][3]===3&&x2.values[0][4]===5,"SGPx boost saved with 3-5 legs"); }
+  { // an SGP boost needing 3+ legs says why it has no pick; an SGPx with a range picks its best leg count
+    const r3=w.parsePB([["x","DraftKings","30","3","3","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGP","Props"]])[0];
+    a.strictEqual(w.pbBest(r3,w.pbAllLegs(),Date.now()),null,"3-leg SGP: no pick"); a.ok(/Only a 2-leg pair can be priced/.test(w.pbGameWhy(r3,w.pbAllLegs())),"3-leg SGP reason");
+    const rx=w.parsePB([["x","DraftKings","30","3","5","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGPx","Both"]])[0], bx=w.pbBest(rx,w.pbAllLegs(),Date.now());
+    console.log("SGPx 3-5 legs:",bx&&bx.legs.length); a.ok(bx&&bx.legs.length>=3&&bx.legs.length<=5,"SGPx picks within 3-5 legs"); }
+  a.ok(nw&&nw.values[0][18]==="SGP"&&nw.values[0][3]===2&&nw.values[0][4]===""&&nw.values[0][19]==="Props","SGP boost saved");
   { // logging an SGPx: "SGPx: " selection, Real_SGP row type SGPx with each leg's own game
     const bx=w.parsePB(sheet["Parlay_Boosts!A2:Z200"])[3], r=w.pbSgpxBest(bx,w.pbAllLegs(),Date.now()); a.ok(r&&r.legs.length===3,"SGPx best");
     const n2=writes.length, xc=xcard(); click([...xc.querySelectorAll("button")].find(b=>b.textContent==="Log this bet")); await sleep(300);
