@@ -63,6 +63,12 @@ async function change(sel,to){ const c=card(sel); a.ok(c,sel+" card shown"); cli
   a.ok(/no longer shows this bet as Push/.test(r.msg),"says why: "+r.msg);
 
   a.strictEqual(w.resultProfit({odds:-110,stake:50,stakeType:"Bonus",bonus:50},"Loss"),0,"all-bonus loss is 0, as the sheet");
+  { // weekly transfer plan: only books more than one max bet ($150) off target are listed (Dec 28 2026, Kyle: "Use the $150 band")
+    const mv=(book,target,cash,open)=>({book,target:String(target),cash:String(cash),open:String(open||0),days:"15"});
+    const today={books:[],moves:[mv("BetRivers",630,773),mv("Bally Bet",980,1125),mv("Caesars",210,275,5),mv("Fanatics",280,299)]};
+    const p=w.transferPlan(today); a.strictEqual(p.ins.length+p.outs.length,0,"Dec 28 numbers: nothing to move");
+    const p2=w.transferPlan({books:[],moves:[mv("BetRivers",630,800),mv("BetMGM",700,540)]});
+    a.deepStrictEqual(Array.from(p2.outs,x=>x.book+" "+x.amt),["BetRivers 170"],"over $150: take out"); a.deepStrictEqual(Array.from(p2.ins,x=>x.book+" "+x.amt),["BetMGM 160"],"over $150: put in"); }
   if(errs.length){ console.log("ERRORS",errs); process.exit(1); }
   console.log("RESULT TEST OK"); process.exit(0);
 })().catch(e=>{ console.log("FAIL",e.message, errs); process.exit(1); });

@@ -2450,17 +2450,20 @@ function cashRows(d, nowMs){
   rows.push({book:"Total", cash:usd(t.cash), target:usd(t.target), move:mv(Math.round(t.move*100)/100), days:"", total:true});
   return rows;
 }
-// weekly transfer plan from the Dashboard's CASH PER BOOK table: what to take out and what to put in. Moves under PLAN_MIN are left alone,
+// weekly transfer plan from the Dashboard's CASH PER BOOK table: what to take out and what to put in. A book is listed only when it is more than
+// one max bet (Dashboard F29, $150) off its target (Dec 28 2026, Kyle: "Use the $150 band", was $25), so small drifts as targets roll don't ask
+// for a transfer; a withdrawal still needs at least PLAN_MIN ($25) of free cash to be worth making,
 // amounts are in $5 steps, a withdrawal never goes past the book's free cash (money in open bets can't come out yet), and
 // books that run out soonest (fewest days of bets covered) are listed first. Advice only: Kyle makes every transfer himself.
 const PLAN_MIN=25;
+function planBand(){ return Math.max(PLAN_MIN, num(maxBet)||150); }
 function transferPlan(d){
   const bal={}; (d.books||[]).forEach(b=>{ bal[bookKey(b.book)]=num(b.bal); });
-  const outs=[], ins=[];
+  const outs=[], ins=[], band=planBand();
   (d.moves||[]).forEach(m=>{ const k=bookKey(m.book), cash=bal[k]!=null?bal[k]:num(m.cash); if(cash==null) return;
     const target=num(m.target)||0, open=num(m.open)||0, move=target-cash-open, days=num(m.days);
-    if(move>=PLAN_MIN) ins.push({book:m.book, amt:5*Math.ceil(move/5), days, cash});
-    else if(-move>=PLAN_MIN){ const amt=5*Math.floor(Math.min(-move,cash)/5); if(amt>=PLAN_MIN) outs.push({book:m.book, amt, days, cash, later:-move>cash+5?Math.round(-move-amt):0}); } });
+    if(move>band) ins.push({book:m.book, amt:5*Math.ceil(move/5), days, cash});
+    else if(-move>band){ const amt=5*Math.floor(Math.min(-move,cash)/5); if(amt>=PLAN_MIN) outs.push({book:m.book, amt, days, cash, later:-move>cash+5?Math.round(-move-amt):0}); } });
   ins.sort((a,b)=>(a.days==null?99:a.days)-(b.days==null?99:b.days)||b.amt-a.amt); outs.sort((a,b)=>b.amt-a.amt);
   const tout=outs.reduce((t,x)=>t+x.amt,0), want=ins.reduce((t,x)=>t+x.amt,0), lim=PLAN_LIM;
   let capped=null;
@@ -2478,8 +2481,8 @@ function usd0(n){ return "$"+Math.round(n).toLocaleString("en-US"); }
 function planView(box, m){
   const p=transferPlan(dash), dn=m(/^Days of picks to count/);
   box.append(el("h2",null,"Weekly transfer plan"));
-  if(!p.ins.length&&!p.outs.length){ box.append(el("p","sub","Every book is within $"+PLAN_MIN+" of its target, so there's nothing to move this week.")); moneyButtons(box,false); return; }
-  box.append(el("p","sub","From your Dashboard's cash per book"+(dn?" (picks from the last "+dn.value+" days)":"")+". Take money out first, then put it in. Moves under $"+PLAN_MIN+" are left alone. It changes as bets settle, so once a week is enough. You make every transfer yourself."));
+  if(!p.ins.length&&!p.outs.length){ box.append(el("p","sub","Every book is within one max bet ($"+planBand()+") of its target, so there's nothing to move this week.")); moneyButtons(box,false); return; }
+  box.append(el("p","sub","From your Dashboard's cash per book"+(dn?" (picks from the last "+dn.value+" days)":"")+". Take money out first, then put it in. A book is only listed when it's more than one max bet ($"+planBand()+") off its target. It changes as bets settle, so once a week is enough. You make every transfer yourself."));
   const tiles=el("div","big"), tile=(v,l)=>{ const d=el("div"); d.append(el("b",null,v),el("small",null,l)); tiles.append(d); };
   tile(usd0(p.tout),"Take out"); tile(usd0(p.tin),"Put in");
   tile(usd0(p.fromBank||p.toBank), p.fromBank?"Add from your bank":p.toBank?"Left over for your bank":"From your bank");
