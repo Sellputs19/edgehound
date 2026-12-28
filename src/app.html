@@ -1726,6 +1726,20 @@ async function logBet(o,p,second,then){
   return res;
 }
 let openView=store.get("openView","all");
+// open exposure (review 1 follow-up, Dec 28 2026; a readout only, no cap): all open cash at risk from Wagers pending rows, as % of the Dashboard
+// bankroll, and the game with the most cash riding on it. A parlay counts its whole cash stake on every game in it (one bad result there loses it).
+function openExposure(open, legsBy, bank){
+  const by={}, nm={}, risk=(open||[]).reduce((t,w)=>t+cashPart(w),0), L=legsBy||hLegs||{};
+  (open||[]).forEach(w=>{ const ls=L[w.row], parlay=/^parlay$/i.test(String(w.market||"").trim());
+    const games=ls&&ls.length?ls.map(l=>l.matchup):parlay?String(w.matchup||"").replace(/ \+ more$/,"").split(" + "):[w.matchup];
+    const seen=new Set(); games.forEach(g=>{ const name=String(g||"").trim(), k=name.toLowerCase().replace(/\s+/g," "); if(!k||/^\d+-leg parlay$/.test(k)||seen.has(k)) return; seen.add(k);
+      const x=by[k]||(by[k]={amt:0,singles:0,parlays:0}); x.amt+=cashPart(w); if(parlay) x.parlays++; else x.singles++; nm[k]=nm[k]||name; }); });
+  let top=null; Object.keys(by).forEach(k=>{ if(!top||by[k].amt>top.amt) top=Object.assign({name:nm[k]},by[k]); });
+  return {risk:Math.round(risk*100)/100, pct:bank>0?risk/bank*100:null, top};
+}
+function exposureText(x){ if(!x||!(x.risk>0)) return "";
+  const t=x.top, parts=t?[t.singles?t.singles+(t.singles===1?" single":" singles"):"", t.parlays?t.parlays+(t.parlays===1?" parlay":" parlays"):""].filter(Boolean).join(", "):"";
+  return "All open bets: "+usd(x.risk)+" cash at risk"+(x.pct!=null?" ("+x.pct.toFixed(1)+"% of your bankroll)":"")+(t&&t.amt>0?". Most on one game: "+t.name+", "+usd(t.amt)+(parts?" ("+parts+")":""):"")+"."; }
 function renderOpen(){
   const box=$("#open"); box.textContent="";
   const key=w=>w.start||(w.day!=null?w.day+0.9999:1e9); // no start time: after that day's timed games
@@ -1742,7 +1756,8 @@ function renderOpen(){
   lab.append(sel); fl.append(lab); box.append(fl);
   const T=tot(shown), sum=el("div","big");
   [[usd(T.risk),"Cash at risk"],[usd(T.win),"Profit if all win"],[usd(T.risk+T.win),"Payout if all win"]].forEach(([v,l])=>{const d=el("div"); d.append(el("b",l.startsWith("Profit")?"pos":null,v),el("small",null,l)); sum.append(d);});
-  fitTiles(sum); box.append(sum, el("p","mu","Scan bets settle by themselves. Use these buttons for the rest, or if one is stuck. Cashed out early? Tap Cash out and enter what the book paid."));
+  fitTiles(sum); box.append(sum); { const xt=exposureText(openExposure(open,null,bankroll)); if(xt) box.append(el("p","sub",xt)); }
+  box.append(el("p","mu","Scan bets settle by themselves. Use these buttons for the rest, or if one is stuck. Cashed out early? Tap Cash out and enter what the book paid."));
   if(openView==="book"){
     const groups={}; open.forEach(w=>{const k=wagerBook(w.book)||"Other"; (groups[k]=groups[k]||[]).push(w);});
     Object.keys(groups).sort((x,y)=>groups[y].length-groups[x].length||x.localeCompare(y)).forEach(k=>{

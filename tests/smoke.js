@@ -264,6 +264,11 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(/keeps about 16\.7%/.test(w.cashKeepText(100,{fair:120})),"what the book keeps: "+w.cashKeepText(100,{fair:120}));
     const lr=w.plLegsRows([{sel:"Hawks",market:"Moneyline",event:"e1",side:"home",pinLine:"",startUtc:new Date(now+3600e3).toISOString(),sport:"nba",matchup:"Nets @ Hawks",odds:-120,fair:0.6},{sel:"Typed leg",market:"Other"}],{book:"FanDuel",odds:250});
     a.ok(lr.length===2&&lr[0][0]==="{W}"&&lr[0][5]==="e1"&&lr[0][8]==="Moneyline"&&lr[0][9]==="home"&&lr[1][8]==="Other"&&lr[1][5]==="","Other-bet parlay legs: Pinnacle leg keeps its game, typed leg is Other");
+    { // exposure readout (Dec 28 2026): parlay stake counts on each of its games; no cap
+      const ow=[{row:1,market:"Moneyline",matchup:"Packers @ Bears",stake:20,bonus:0},{row:2,market:"Parlay",matchup:"Packers @ Bears + Texans @ Eagles",stake:40,bonus:0},{row:3,market:"Parlay",matchup:"x",stake:10,bonus:0}];
+      const x=w.openExposure(ow,{3:[{matchup:"Packers @ Bears"},{matchup:"Rams @ Seahawks"},{matchup:"Packers @ Bears"}]},1000);
+      a.ok(x.risk===70&&Math.abs(x.pct-7)<1e-9&&x.top.name==="Packers @ Bears"&&x.top.amt===70&&x.top.singles===1&&x.top.parlays===2,"exposure: "+JSON.stringify(x));
+      a.ok(/All open bets: \$70\.00 cash at risk \(7\.0% of your bankroll\)\. Most on one game: Packers @ Bears, \$70\.00 \(1 single, 2 parlays\)\./.test(w.exposureText(x)),"exposure text: "+w.exposureText(x)); }
     const fw=w.fillW({writes:[{values:[["{W}","x"]]},{values:[["{W}"]]}]},77); a.ok(fw.writes[0].values[0][0]===77&&fw.writes[1].values[0][0]===77,"{W} filled with the Wagers row");
     a.ok(w.pbShaky({sport:"ncaab",startMs:now+3600e3}).length===1&&w.pbShaky({sport:"nba",startMs:now+20*3600e3}).length===1&&!w.pbShaky({sport:"nba",startMs:now+3600e3}).length,"shaky fair prices flagged");
     click($("#t-stats")); await sleep(100); click($("#st-sec-boost")); await sleep(300);
