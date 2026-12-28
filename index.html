@@ -3237,7 +3237,7 @@ function pbSportFits(words, code){ code=String(code||"").toLowerCase(); return w
 function pbLegsFor(b, legs, nowMs){ const sp=String(b.sports||"").toLowerCase().split(/[|,\/]/).map(x=>x.trim().replace(/\s+/g," ")).filter(Boolean), lo=b.mlo!=null&&Math.abs(b.mlo)>=100?toDec(b.mlo):null;
   const gm=b.games&&b.games.length?new Set(b.games):null;
   return legs.filter(x=>(!x.sgpOnly||pbSgp(b))&&(!gm||gm.has(String(x.event)))&&bookKey(x.book)===bookKey(b.book)&&x.startMs&&x.startMs-nowMs>=10*60e3&&(lo==null||x.dec>=lo-1e-9)&&(gm||!sp.length||pbSportFits(sp,x.sport))&&
-    (b.bets.startsWith("prop")?x.prop:b.bets.startsWith("game")?!x.prop:true)); }
+    (b.kind==="sgp"||(b.bets.startsWith("prop")?x.prop:b.bets.startsWith("game")?!x.prop:true))); }   // an SGP picks its own legs by its rule (props and the game total)
 // escalating boost (Dec 26 2026, Kyle: "for each additional leg that is added to the parlay, the boost goes up by 5%. It starts at 10% with 3 legs
 // and goes up to 55% at 12+ legs"): Parlay_Boosts W = step per leg (%), X = cap (%); C is the boost at the min leg count. Same rule as scan.py pb_boost_at.
 function pbEsc(b){ return b&&b.kind!=="single"&&b.step>0; }
@@ -3283,14 +3283,21 @@ function pbMateLink(a, c){ if(!a.team||a.team!==c.team||String(a.event)!==String
   const m=[a.market,c.market];
   if(a.sport==="nfl") return m.filter(x=>PB_SGP_PASS.includes(x)).length===1&&m.some(x=>x==="Receptions"||x==="Rec Yds");
   return m.filter(x=>x==="Assists").length===1&&m.some(x=>x==="Points"||x==="Threes"); }
-function pbSgpPairOk(a, c, n){ return pbLowLink(a,c)||(n>2&&pbMateLink(a,c)); }
+// game lines in SGPs (Dec 28 2026, Kyle: "they can still use regular lines like spread, total and moneyline"): the game's total can go with
+// player props on the same side (Over with Overs, Under with Unders): a high-scoring game helps every Over, so multiplying their chances
+// understates the real chance (the safe side). One total per game at most. A spread or moneyline in the same game links to props and to the
+// total in ways the tests haven't measured (and can work against you), so same-game sets leave them out; SGPx legs from other games can be any line.
+function pbTotalLink(a, c){ const t=!a.prop&&a.market==="Total"?a:!c.prop&&c.market==="Total"?c:null, o=t===a?c:a; if(!t||!o.prop||String(a.event)!==String(c.event)) return false;
+  return String(t.side||"").toLowerCase()===String(o.side||"").toLowerCase(); }
+function pbSgpLegOk(x){ return x.fair>=PB_SGP_FAIR[0]&&x.fair<=PB_SGP_FAIR[1]&&(x.prop?!!x.team&&pbSgpLeg(x):x.market==="Total"); }
+function pbSgpPairOk(a, c, n){ return pbLowLink(a,c)||pbTotalLink(a,c)||(n>2&&pbMateLink(a,c)); }
 function pbSgpCut(ls){ const g={}; let most=0; ls.forEach(x=>{ g[x.event]=(g[x.event]||0)+1; most=Math.max(most,g[x.event]); }); return Math.min(0.5,PB_SGP_CUT*Math.max(1,most-1)); }
 function pbSgpBest(b, legs, nowMs, skip, avoid, K){
   if(pbSgpX(b)) return pbSgpxBest(b,legs,nowMs,skip,avoid,K);
   const nmin=Math.max(2,b.nmin||2), nmax=Math.min(PB_SGP_MOST,Math.max(nmin,b.nmax||nmin)); if(nmin>nmax) return K?[]:null;
   const no=new Set(pbNoLegs[pbSkipKey(b)]||[]), A=avoid||[], block=new Set(), bySize={}, useSkip=skip&&skip.size;
   A.forEach(st=>{ if(!st.free) st.forEach(k=>block.add(k)); if(st.open) (bySize[st.size]||(bySize[st.size]=[])).push(st); });
-  const byEv={}; pbLegsFor(b,legs,nowMs).forEach(x=>{ if(!x.prop||!x.team||!(x.fair>=PB_SGP_FAIR[0]&&x.fair<=PB_SGP_FAIR[1])||!pbSgpLeg(x)) return;
+  const byEv={}; pbLegsFor(b,legs,nowMs).forEach(x=>{ if(!pbSgpLegOk(x)) return;
     const k=pbLegKey(x); if(no.has(k)||block.has(k)) return; (byEv[x.event]||(byEv[x.event]=[])).push(x); });
   let best=null; const list=[];
   const take=set=>{ if(useSkip&&skip.has(pbSig(set))) return; const ks=set.map(pbLegKey), same=bySize[ks.length]; if(same&&same.some(st=>ks.every(k=>st.has(k)))) return;
@@ -3307,8 +3314,8 @@ function pbSgpxBest(b, legs, nowMs, skip, avoid, K){
   const no=new Set(pbNoLegs[pbSkipKey(b)]||[]), A=avoid||[], block=new Set(), bySize={}, useSkip=skip&&skip.size;
   A.forEach(st=>{ if(!st.free) st.forEach(k=>block.add(k)); if(st.open) (bySize[st.size]||(bySize[st.size]=[])).push(st); });
   const pool=pbLegsFor(b,legs,nowMs).filter(x=>!no.has(pbLegKey(x))&&!block.has(pbLegKey(x)));
-  const byEv={}; pool.forEach(x=>{ if(!x.prop||!x.team||!(x.fair>=PB_SGP_FAIR[0]&&x.fair<=PB_SGP_FAIR[1])||!pbSgpLeg(x)) return; (byEv[x.event]||(byEv[x.event]=[])).push(x); });
-  const pairs=[]; Object.values(byEv).forEach(ls=>{ for(let i=0;i<ls.length;i++) for(let j=i+1;j<ls.length;j++) if(pbLowLink(ls[i],ls[j])) pairs.push([ls[i],ls[j]]); });
+  const byEv={}; pool.forEach(x=>{ if(!pbSgpLegOk(x)) return; (byEv[x.event]||(byEv[x.event]=[])).push(x); });
+  const pairs=[]; Object.values(byEv).forEach(ls=>{ for(let i=0;i<ls.length;i++) for(let j=i+1;j<ls.length;j++) if(pbSgpPairOk(ls[i],ls[j],2)) pairs.push([ls[i],ls[j]]); });
   pairs.sort((p,q)=>pbFair(q[0])*pbFair(q[1])*q[0].dec*q[1].dec-pbFair(p[0])*pbFair(p[1])*p[0].dec*p[1].dec);
   const nmin=Math.max(3,b.nmin||3), nmax=Math.max(nmin,b.nmax||nmin), kLo=nmin-2, kHi=Math.min(nmax-2,PB_SGPX_MORE), rest=pool.filter(x=>!x.sgpOnly);
   let best=null; const list=[];
@@ -3636,7 +3643,7 @@ function pbPickCard(x){
 function pbPicksRefresh(){ if(pbPicksWant&&(pbPicksOnly||rule==="tg")&&!pbBusy&&!boostPinBusy&&((pbRows&&boostPinRows)||pbErr||boostPinErr)){ pbPicksWant=false; renderRules(); renderPicks(); } }
 function pbCard(b, legs, now, planned){
   const c=el("div","card"); c.append(el("div","sel",pbHead(b)));
-  c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):b.sports?" · "+b.sports:"")+(b.bets!=="both"?" · "+(b.bets.startsWith("prop")?"props only":"game lines only"):"")+(b.note?" · "+b.note:"")));
+  c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):b.sports?" · "+b.sports:"")+(b.bets!=="both"&&b.kind!=="sgp"?" · "+(b.bets.startsWith("prop")?"props only":"game lines only"):"")+(b.note?" · "+b.note:"")));
   // while Log this bet is open, show the exact bet it logs (Dec 26 2026, Kyle: a 4-leg bet picked on Picks opened here as the 3-leg best,
   // because Picks leaves out skipped bets and this card didn't)
   const chosen=pbLog&&pbLog.row===b.row&&pbLog.best?pbLog.best:null, best=chosen||(planned!==undefined?planned:(legs.length?pbBest(b,legs,now):null));
@@ -3781,7 +3788,7 @@ function pbAddForm(eb){
   // Escalator parlay boost is its own type (Dec 27 2026, Kyle: "make it so the escalator shows up in the parlay type drop down and the bet grows and
   // boost tops out at only show up when that is selected"); it saves as a parlay with a step (W) and cap (X), as before
   // SGP boost (Dec 28 2026): one game or any NBA game, 2 legs from NBA props; legs, bets and sports are set for it
-  const sgpNote=el("p","full mu","The app suggests the best SGP (2 to "+PB_SGP_MOST+" legs; 3+ legs are a rougher estimate with a bigger safety cut) from NBA and NFL player props that barely move together: players on opposite teams, both Over or both Under (NBA: an Assists leg with Points, Rebounds or Threes; NFL: passing, receptions or receiving yards, never both quarterbacks). With several boosts it shares the legs out so no two get the same pair. Bets are a quarter of the usual size, at most $"+PB_SGP_MAX+", and only at "+PB_SGP_MIN_EV+"%+ EV. Pick a game if the boost is for one game.");
+  const sgpNote=el("p","full mu","The app suggests the best SGP (2 to "+PB_SGP_MOST+" legs; 3+ legs are a rougher estimate with a bigger safety cut) from NBA and NFL player props that barely move together: players on opposite teams, both Over or both Under (NBA: an Assists leg with Points, Rebounds or Threes; NFL: passing, receptions or receiving yards, never both quarterbacks). The game total can join on the same side; spreads and moneylines stay out of same-game sets. With several boosts it shares the legs out so no two get the same pair. Bets are a quarter of the usual size, at most $"+PB_SGP_MAX+", and only at "+PB_SGP_MIN_EV+"%+ EV. Pick a game if the boost is for one game.");
   const sgpxNote=el("p","full mu","An SGPx is a low-link prop pair from one game (the same rule as SGP boosts) plus legs from other games, picked like a regular parlay. Legs needed counts every leg, so 3 = the pair plus one more. Bets are a quarter of the usual size, at most $"+PB_SGP_MAX+", and only at "+PB_SGP_MIN_EV+"%+ EV.");
   const ks=kind.querySelector("select"), sync=()=>{ const s=ks.value==="single", e=ks.value==="escalator", g=ks.value==="sgp", gx=ks.value==="sgpx"; [nmin,nmax].forEach(x=>x.classList.toggle("hidden",s)); mtot.classList.toggle("hidden",s);
     if(g&&!eb&&val(nmin)==="3") nmin.querySelector("input").value="2"; if(gx&&!eb&&val(nmin)==="2") nmin.querySelector("input").value="3"; [stp,top].forEach(x=>x.classList.toggle("hidden",!e));
@@ -3802,7 +3809,7 @@ function pbAddForm(eb){
     if(sgp&&gst.sel.length>1){ msg.textContent="An SGP boost is for one game. Pick one game, or leave it blank for any game."; return; }
     if(!single&&!sgp&&!sgpx&&gst.sel.length&&gst.sel.length<Math.max(2,n1||2)){ msg.textContent="A parlay boost needs legs from "+Math.max(2,n1||2)+" games (same game parlays can't be priced). Pick more games, or choose Profit boost."; return; }
     const now=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
-    const rowV=[now, bk.value, p, single?1:n1, single?1:(n2&&n2>=n1?n2:""), lo==null?"":lo, single||to==null?"":to, m==null?"":m, ei.value.replace("T"," "), gst.sel.length?"":spText(), "Open", val(note), "", "", "", "", "", "", single?"Single":sgp?"SGP":sgpx?"SGPx":"Parlay", sgp||bets.querySelector("select").value==="props"?"Props":bets.querySelector("select").value==="game"?"Game lines":"Both",
+    const rowV=[now, bk.value, p, single?1:n1, single?1:(n2&&n2>=n1?n2:""), lo==null?"":lo, single||to==null?"":to, m==null?"":m, ei.value.replace("T"," "), gst.sel.length?"":spText(), "Open", val(note), "", "", "", "", "", "", single?"Single":sgp?"SGP":sgpx?"SGPx":"Parlay", sgp?"Both":bets.querySelector("select").value==="props"?"Props":bets.querySelector("select").value==="game"?"Game lines":"Both",
       gst.sel.map(g=>g.event).join("|"), gst.sel.map(g=>g.matchup).join(", "), st==null?"":st, tp==null?"":tp, eb?(eb.wrow||""):"", mwin>0?mwin:""];
     busy=true; save.disabled=true; msg.textContent="Saving…";
     if(eb){ try{ await saveChange("boost","pb"+eb.row,eb.book+" boost changed",{checks:[{range:`${PB_TAB}!B${eb.row}:B${eb.row}`,col:0,is:[eb.book],msg:"the boost moved on the sheet. Tap Refresh prices."}],
