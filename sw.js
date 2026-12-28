@@ -19,7 +19,9 @@ self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== self.location.origin) return;
   const nav = e.request.mode === "navigate";
-  const net = fetch(nav ? e.request : new Request(e.request, { cache: "no-cache" })).then(r => {
+  // the page too asks GitHub whether it changed (cache: "no-cache"), so an update shows on the next open instead of up to
+  // 10 minutes later from the browser's own copy (Dec 28 2026: the SGP boost option didn't show on the tablet right after it went live)
+  const net = fetch(nav ? new Request(u.href, { cache: "no-cache", credentials: "same-origin" }) : new Request(e.request, { cache: "no-cache" })).then(r => {
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(nav ? "index.html" : e.request, copy)); }
     return r;
   });
