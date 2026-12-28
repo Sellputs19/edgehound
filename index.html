@@ -2731,7 +2731,8 @@ function statsOverview(box, m){
   const bank=m(/^Total Bankroll/), net=m(/^Net Profit/), tp=m(/^Today's P\/L \(\$\)/), tu=m(/^Today's P\/L \(units\)/);
   const w=m(/^Wins today/), l=m(/^Losses today/), pend=m(/^Still pending today/), ob=m(/^Open Bets$/), risk=m(/^Open Bets At Risk/);
   const bn=bank&&num(bank.value);
-  card("Bankroll",bn!=null?(bn<0?"-$":"$")+Math.abs(Math.round(bn)).toLocaleString("en-US"):(bank&&bank.value),"cash in your books"+(ob&&+ob.value?", plus "+(risk?risk.value:"")+" in "+ob.value+(ob.value==="1"?" open bet":" open bets"):""));
+  const potB=PLAN_LIM&&PLAN_LIM.bank>0&&bn!=null?PLAN_LIM.bank:0;   // Total Bankroll includes betting money in the bank (Dashboard B14)
+  card("Bankroll",bn!=null?(bn<0?"-$":"$")+Math.abs(Math.round(bn)).toLocaleString("en-US"):(bank&&bank.value),(potB?usd0(bn-potB)+" in your books + "+usd0(potB)+" in your bank":"cash in your books")+(ob&&+ob.value?", plus "+(risk?risk.value:"")+" in "+ob.value+(ob.value==="1"?" open bet":" open bets"):""));
   card("Profit",net&&(net.value+"u"),"your bets, "+((net&&(net.label.match(/\(([^)]+)\)/)||[])[1])||"units"),sign(net&&net.value));
   // Today from Wagers with History's rule (a bet graded before its game day counts today), so the two tabs agree; Dashboard if Wagers isn't loaded
   const tday=statsToday(wagers,Date.now());
@@ -2805,7 +2806,15 @@ function statsMoney(box, m){
     box.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. The boost books (FanDuel, DraftKings and theScore) keep at least the boost floor for boosts. Hard Rock"+(hiddenBook("theScore Bet",now)?" and theScore get":" gets")+" no picks, so they show only while they hold cash or have a target. Total counts the books shown."));
     const hasGap=rows.some(r=>r.gap);   // Gap = what the book's own app says (typed on the Settings tab) minus what the tracker expects
     if(hasGap) box.append(el("p","sub","Gap is what you typed on the Settings tab as each book's real balance, minus what your tracker expects. Anything but $0 means a bet, bonus or transfer is missing or typed wrong."));
-    box.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]].concat(hasGap?[["Gap","gap",1]]:[]),r=>r.total)); }
+    box.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]].concat(hasGap?[["Gap","gap",1]]:[]),r=>r.total));
+    // where the bankroll is, and own money not put in yet (Dec 27 2026, Kyle: "how do I know how much of Bankroll is allocated to the bank?" and
+    // "shouldn't it be the difference between the cash in books and 5000?"): bank betting money (Settings N26, Dashboard B14) counts in the
+    // bankroll; own money not put in yet (Settings N32 = $5,000 cap minus own money in) doesn't
+    if(PLAN_LIM){ const L=PLAN_LIM, br=bankroll, books=br!=null?br-(L.bank||0):null, bx=el("div","mu stmore");
+      if(br!=null) bx.append(el("div",null,"Bankroll "+usd0(br)+" = "+usd0(books)+" in your books + "+usd0(L.bank||0)+" betting money in your bank."));
+      else bx.append(el("div",null,"Betting money in your bank: "+usd0(L.bank||0)+", counted in your bankroll."));
+      bx.append(el("div",null,"Your money not put in yet: "+usd0(L.room||0)+" of your "+usd0(L.cap)+" cap"+(L.own!=null?" (you've put in "+usd0(L.own)+")":"")+". It isn't counted in your bankroll."));
+      box.append(bx); } }
   { const bb=el("div"); bb.id="bonusview"; box.append(bb); renderBonus(); }
   { const lb=el("div"); lb.id="limitsview"; box.append(lb); renderLimits(); }
 }
