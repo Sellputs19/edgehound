@@ -232,6 +232,10 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   // bonus card
   a.ok(/Best use of a bonus bet/.test($("#pbview").textContent)); a.ok(!/Book shows/.test($("#pbview").textContent),"no note text in books");
   // timing missed card
+  { // bankroll chart counts betting money in the bank like the Dashboard (Dec 27 2026)
+    const E=[{day:46370,type:"Deposit",amt:1000},{day:46384,type:"Withdrawal",amt:200},{day:46385,type:"Deposit",amt:50}];
+    const z=w.chBankroll([],E,46386,null).pop(), b=w.chBankroll([],E,46386,{from:46383,adj:0}).pop(), t=w.chBankroll([],E,46386,{from:46383,adj:-150}).pop();
+    a.ok(z.dep===850&&b.dep===1000&&b.bank===1000&&b.pot===150&&t.dep===850,"bank money counted, a take-home lowers both: "+[z.dep,b.dep,b.pot,t.dep].join(",")); }
   { // CLV, EV when bet and Circa on placed bets (Dec 27 2026)
     const cr=w.parseCircaRows([["e1|Total|51.5|under","2026-12-27 20:00","nfl","Tennessee Titans @ Las Vegas Raiders","Under 51.5","BetMGM","102","0.5","0.505","2","0.52","5"],
       ["e2|Moneyline||away","2026-12-27 20:00","ahl","A @ B","A","Bally Bet","-110","0.53"]]);

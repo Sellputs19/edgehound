@@ -337,12 +337,14 @@ let MARKETS = ["Moneyline","Spread","Total","Parlay","Prop","Other"];
 function parseSettings(v){
   const col=(i,head)=>{ const out=[]; let on=false, done=false; (v||[]).forEach(r=>{ if(done) return; const t=r&&r[i]!=null?String(r[i]).trim():""; if(!on){ if(t===head) on=true; return; } if(!t){ done=true; return; } if(!out.includes(t)) out.push(t); }); return out; };   // a list ends at its first blank cell (notes below it aren't items)
   const kv={}; (v||[]).forEach(r=>{ const k=r&&r[12]!=null?String(r[12]).trim().toLowerCase():""; if(k) kv[k]=r[13]==null?"":String(r[13]).trim(); });
-  return {books:col(0,"Book"), sports:col(6,"Sport / league"), markets:col(8,"Bet type"), bars:parseBars(kv), lim:parseLim(kv)};
+  const potFrom=dateSerial(kv["bank betting money: count transfers from"]);
+  return {books:col(0,"Book"), sports:col(6,"Sport / league"), markets:col(8,"Bet type"), bars:parseBars(kv), lim:parseLim(kv),
+    pot:potFrom?{from:potFrom, adj:num(kv["bank betting money: adjust ($, minus what you take home)"])||0}:null};
 }
 // ---- own-money cap on the weekly transfer plan (Dec 27 2026, Kyle: "Set the $5,000 cap"): put-ins come first from what the plan takes out,
 // then from betting money already in the bank (Settings N26), then new money only up to the cap minus own money in (Settings N30-N32).
 // When that isn't enough, the books that run out first get it first. null = no cap rows on Settings (plan as before).
-let PLAN_LIM=null;
+let PLAN_LIM=null, BANK_POT=null;   // BANK_POT: Settings N24 (count transfers from) and N25 (adjust), for the bankroll chart
 function parseLim(kv){
   const cap=num(kv["max own money in ($)"]); if(cap==null) return null;
   const bank=num(kv["betting money in your bank ($, worked out)"]), own=num(kv["own money in now ($, worked out)"]), room=num(kv["new money the plan may ask you for ($, worked out)"]);
@@ -359,7 +361,7 @@ function parseBars(kv){
 function barNeed(p){ let b=Math.max(BARS.base,1.5); if(p.market==="Spread"||p.market==="Total") b=Math.max(b,BARS.st); if(BARS.sports.includes(String(p.sport||"").toLowerCase())) b=Math.max(b,BARS.sportMin);
   if(BARS.books.includes(bookKey(p.book))) b=Math.max(b,BARS.bookMin); return b; }
 function barOk(p){ return p.edge!=null&&p.edge>=barNeed(p)-1e-9; }
-function applySettings(st){ if(!st) return; if(st.books.length) BOOKS=st.books; if(st.sports.length) SPORTS=st.sports; if(st.markets.length) MARKETS=st.markets; if(st.bars) BARS=st.bars; PLAN_LIM=st.lim||null; }
+function applySettings(st){ if(!st) return; if(st.books.length) BOOKS=st.books; if(st.sports.length) SPORTS=st.sports; if(st.markets.length) MARKETS=st.markets; if(st.bars) BARS=st.bars; PLAN_LIM=st.lim||null; BANK_POT=st.pot||null; }
 
 function num(x){ if(x===""||x==null) return null; const n=Number(String(x).replace(/[$,%\s]/g,"")); return isFinite(n)?n:null; }
 function wagerBook(b){ b=String(b||"").trim(); const m=BOOKS.find(x=>x.toLowerCase()===b.toLowerCase()); return m||b; }
@@ -2486,14 +2488,18 @@ function chExpected(ws, from){
   list.forEach(w=>{ a+=w.profit; e+=w.stake*w.clv/100; by[w.day]={d:w.day,act:chR2(a),exp:chR2(e)}; });
   return {pts:Object.values(by).sort((x,y)=>x.d-y.d), n:list.length, first:list.length?list[0].day:null};
 }
-// bankroll before open bets = deposits - withdrawals + settled profit, day by day
-function chBankroll(ws, entries, today){
-  const ev={}, add=(d,k,v)=>{ if(d==null) return; (ev[d]=ev[d]||{dep:0,pl:0})[k]+=v; };
-  (entries||[]).forEach(e=>add(e.day,"dep",e.type==="Deposit"?e.amt:-e.amt));
+// bankroll before open bets = deposits - withdrawals + settled profit, day by day, plus betting money in your bank (Dec 27 2026, Kyle: "Match
+// the Dashboard"): from Settings N24 on, withdrawals not put back stay betting money (Settings N26 = N25 adjust + withdrawals - deposits since
+// N24, never below 0), so a weekly rebalance doesn't dip either line; a take-home (a withdrawal with a minus in N25) still drops both.
+function chBankroll(ws, entries, today, pot){
+  const ev={}, add=(d,k,v)=>{ if(d==null) return; (ev[d]=ev[d]||{dep:0,pl:0,pw:0})[k]+=v; };
+  (entries||[]).forEach(e=>{ add(e.day,"dep",e.type==="Deposit"?e.amt:-e.amt); if(pot&&e.day!=null&&e.day>=pot.from) add(e.day,"pw",e.type==="Deposit"?-e.amt:e.amt); });
   chSettled(ws).forEach(w=>add(w.day,"pl",w.profit));
   const days=Object.keys(ev).map(Number).sort((a,b)=>a-b); if(!days.length) return [];
-  let dep=0, pl=0; const out=[], end=Math.max(today,days[days.length-1]);
-  for(let d=days[0]; d<=end; d++){ const e=ev[d]; if(e){ dep+=e.dep; pl+=e.pl; } out.push({d,dep:chR2(dep),pl:chR2(pl),bank:chR2(dep+pl)}); }
+  let dep=0, pl=0, pw=0; const out=[], end=Math.max(today,days[days.length-1]);
+  for(let d=days[0]; d<=end; d++){ const e=ev[d]; if(e){ dep+=e.dep; pl+=e.pl; pw+=e.pw; }
+    const bank=pot&&d>=pot.from?Math.max(0,(pot.adj||0)+pw):0;
+    out.push({d,dep:chR2(dep+bank),pl:chR2(pl),bank:chR2(dep+bank+pl),pot:chR2(bank)}); }
   return out;
 }
 function chWeeks(ws, from){
@@ -2635,14 +2641,14 @@ function renderCharts(){
       chLine(h,{label:"Real profit against expected profit from CLV",xs:ex.pts.map(p=>p.d),series:[{vals:ex.pts.map(p=>p.act)},{cls:"ex",vals:ex.pts.map(p=>p.exp)}],zeroFloor:true,
         tip:i=>{ const p=ex.pts[i]; return [serialText(p.d),"Real "+chSigned(p.act),"CLV says "+chSigned(p.exp)]; }}); } }
   // 2. bankroll vs money put in
-  { const all=chBankroll(wagers,cf&&cf.entries,today), pts=all.filter(p=>p.d>=from);
-    const c=chCard(box,"Bankroll vs money you put in","Deposits minus withdrawals, plus settled profit, by bet date. Open bets aren't counted. The space between the lines is what betting has made or lost.");
+  { const all=chBankroll(wagers,cf&&cf.entries,today,BANK_POT), pts=all.filter(p=>p.d>=from);
+    const c=chCard(box,"Bankroll vs money you put in","Deposits minus withdrawals, plus settled profit, by bet date, counting betting money in your bank like the Dashboard does, so moving money to your bank doesn't change either line. Taking money home for good lowers both. Open bets aren't counted. The space between the lines is what betting has made or lost.");
     if(!cf) c.append(el("p","mu",cfErr?"Your Bankroll & Cashflow tab couldn't be read ("+cfErr+").":"Loading your deposits and withdrawals…"));
     else if(pts.length<2) c.append(el("p","mu","Not enough history"+sinceTxt+" yet."));
     else { const last=pts[pts.length-1]; chLegend(c,[["","Bankroll",usd0(last.bank)],["ex","Put in",usd0(last.dep)]]);
       const h=el("div"); c.append(h);
       chLine(h,{label:"Bankroll against net deposits",xs:pts.map(p=>p.d),series:[{vals:pts.map(p=>p.bank)},{cls:"ex",vals:pts.map(p=>p.dep)}],area:true,zeroFloor:true,
-        tip:i=>{ const p=pts[i]; return [serialText(p.d),"Bankroll "+usd0(p.bank),"Put in "+usd0(p.dep),"Betting "+chSigned(p.pl)]; }}); } }
+        tip:i=>{ const p=pts[i]; return [serialText(p.d),"Bankroll "+usd0(p.bank),"Put in "+usd0(p.dep),"Betting "+chSigned(p.pl)].concat(p.pot?["Incl. "+usd0(p.pot)+" in your bank"]:[]); }}); } }
   // 3. weekly profit
   { const wk=chWeeks(wagers,from).slice(-16);
     const c=chCard(box,"Weekly profit","Settled profit for each week, Monday to Sunday in Arizona time"+(chFrame==="all"&&wk.length===16?", last 16 weeks":"")+". Tap a bar to compare it with what CLV said.");
