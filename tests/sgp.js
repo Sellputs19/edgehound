@@ -97,12 +97,21 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   a.ok(/under your 10% bar for SGP boosts|isn't worth betting/.test(live())&&si.value==="","low book price: skip");
   type(oi,est.replace("+","")); await sleep(10);
   const stake=si.value; a.ok(+stake>0&&+stake<=25,"stake back: "+stake);
+  // Fix a leg (Dec 29 2026): the price the book gave for leg 1 goes on Parlay_Legs
+  const fx1=[...f.querySelectorAll(".legedit input")]; a.strictEqual(fx1.length,4,"two prop legs: line + price each"); const p1=fx1[1].value; type(fx1[1],"+140");
   f.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(800);
   console.log("AFTER:",$("#pbview").textContent.slice(0,200));
   const wr=writes.filter(x=>/^Wagers!A\d+:L\d+$/.test(x.range)).pop(); console.log("WAGER:",JSON.stringify(wr.values[0]));
   a.ok(/^SGP: /.test(wr.values[0][5])&&/% SGP boost\)/.test(wr.values[0][5]),"SGP selection");
   a.strictEqual(wr.values[0][6],"Parlay","bet type Parlay");
   a.ok(writes.some(x=>/^Parlay_Legs!A2:P3$/.test(x.range)),"2 legs on Parlay_Legs");
+  { const pl=writes.find(x=>/^Parlay_Legs!A2:P3$/.test(x.range)); a.strictEqual(pl.values[0][12],"+140","fixed leg price saved (was "+p1+")"); }
+  { // a fixed line: spreads keep the team's own line in the name and the home line in K; props swap the number in the text
+    const S=x=>JSON.parse(JSON.stringify(x));
+    a.deepStrictEqual(S(w.legAtLine({market:"Spread",side:"away",sel:"Green Bay Packers +3.5",line:-3.5},4)),{line:-4,sel:"Green Bay Packers +4"},"away spread");
+    a.deepStrictEqual(S(w.legAtLine({market:"Total",side:"over",sel:"Over 50.5",line:50.5},50)),{line:50,sel:"Over 50"},"total");
+    a.deepStrictEqual(S(w.legAtLine({market:"Prop",sel:"Jalen Brunson (Knicks) Over 5.5 Assists",line:5.5},6.5)),{line:6.5,sel:"Jalen Brunson (Knicks) Over 6.5 Assists"},"prop");
+    a.strictEqual(w.legOwnLine({market:"Spread",side:"home",sel:"Seattle Seahawks -3.5",line:-3.5}),-3.5,"own spread line from the name"); }
   a.ok(writes.some(x=>/^Parlay_Boosts!K\d$/.test(x.range)&&x.values[0][0]==="Used"),"boost used");
   const rp=writes.find(x=>/^Real_SGP_Prices!A4:U4$/.test(x.range)), rl=writes.find(x=>/^Real_SGP_Legs!A3:L4$/.test(x.range));
   console.log("REAL:",JSON.stringify(rp&&rp.values),JSON.stringify(rl&&rl.values));

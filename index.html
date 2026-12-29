@@ -62,6 +62,7 @@ h2{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:24px 0 4px}
 /* controls */
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
 .chip{min-height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 13.5px var(--f)}
+details.legfix summary{cursor:pointer;color:var(--gdeep);font-weight:600;font-size:13.5px}.legedit{margin-top:6px}.legedit .row label{flex:1 1 110px}
 details.legs{margin-top:6px}details.legs summary{cursor:pointer;color:var(--gdeep);font-weight:600;font-size:13.5px}details.legs .leg{padding:6px 0;border-top:1px solid var(--line)}details.legs .leg:first-of-type{border-top:0}
 .pbleg{cursor:pointer;border-radius:8px;padding:2px 4px;margin:1px -4px}.pbleg[aria-pressed=true]{background:var(--tint);outline:1px dashed var(--gdeep);text-decoration:line-through}
 .chip[aria-pressed=true]{background:var(--tint);color:var(--gdeep);border-color:var(--gdeep)}
@@ -1800,11 +1801,12 @@ function openCard(w){
     { const el2=betEdgeLine(w,true); if(el2) c.append(el2); }
     const row=el("div","row"), msg=el("div"), qw=qFor(queue,"settle",w.row)[0];
     [["Win","btn"],["Loss","btn pink"],["Push","btn alt"]].forEach(([res,cls])=>{const b=el("button",cls,res); b.onclick=()=>settle(w,res,msg,row); b.disabled=!!qw; row.append(b);});
-    const co=el("button","btn alt","Cash out"); co.onclick=()=>{cashForm=cashForm===w.row?null:w.row; hedgeForm=null; renderOpen();}; co.disabled=!!qw; row.append(co);
-    if(hs){ const hb=el("button","btn alt","Hedge"); hb.id="hedge-"+w.row; hb.onclick=()=>{ hedgeForm=hedgeForm===w.row?null:w.row; cashForm=null; renderOpen();
+    const co=el("button","btn alt","Cash out"); co.onclick=()=>{cashForm=cashForm===w.row?null:w.row; hedgeForm=null; legForm=null; renderOpen();}; co.disabled=!!qw; row.append(co);
+    if(pl){ const eb=el("button","btn alt","Edit legs"); eb.onclick=()=>{ legForm=legForm===w.row?null:w.row; cashForm=null; hedgeForm=null; renderOpen(); }; eb.disabled=!!qw; row.append(eb); }
+    if(hs){ const hb=el("button","btn alt","Hedge"); hb.id="hedge-"+w.row; hb.onclick=()=>{ hedgeForm=hedgeForm===w.row?null:w.row; cashForm=null; legForm=null; renderOpen();
       if(hedgeForm===w.row) pinLinesFresh(()=>{ if(hedgeForm===w.row) renderOpen(); }); }; row.append(hb); }
     if(qw) c.append(el("div","wait",qw.label+": saved on this phone, waiting for signal."));
-    c.append(row,msg); if(cashForm===w.row) c.append(cashOutForm(w,false)); if(hs&&hedgeForm===w.row) c.append(hedgeCard(w,hs)); return c;
+    c.append(row,msg); if(cashForm===w.row) c.append(cashOutForm(w,false)); if(pl&&legForm===w.row) c.append(editLegsForm(w,pl)); if(hs&&hedgeForm===w.row) c.append(hedgeCard(w,hs)); return c;
 }
 // ---- Hedge a parlay's last leg (Dec 25 2026, Kyle: "a suggested bet to hedge ... enter the best odds and line ... how much to bet and how much
 // profit I would guarantee ... Or is it better to let it ride?"; only parlays with exactly one leg left). Legs and their results come from
@@ -1815,8 +1817,8 @@ function openCard(w){
 // prices the middle (both bets win) or the gap (both lose).
 let hLegs=null, hLegsAt=0, hLegsBusy=false, hedgeForm=null; const hedgeIn={};
 function parseHedgeLegs(values){
-  const by={}; (values||[]).forEach(r=>{ if(!r) return; const row=num(r[0]); if(!row) return;
-    (by[row]=by[row]||[]).push({n:num(r[4]), book:String(r[2]||""), event:String(r[5]||""), sport:String(r[6]||"").toLowerCase(), matchup:String(r[7]||""), market:String(r[8]||"").trim(),
+  const by={}; (values||[]).forEach((r,i)=>{ if(!r) return; const row=num(r[0]); if(!row) return;
+    (by[row]=by[row]||[]).push({prow:i+2, n:num(r[4]), book:String(r[2]||""), event:String(r[5]||""), sport:String(r[6]||"").toLowerCase(), matchup:String(r[7]||""), market:String(r[8]||"").trim(),
       side:String(r[9]||"").trim().toLowerCase(), line:num(r[10]), sel:String(r[11]||"").trim(), price:num(r[12]), startMs:Date.parse(r[13])||null, close:num(r[14]), result:String(r[16]||"").trim(), fairBet:num(r[18])}); });
   return by;
 }
@@ -1861,7 +1863,59 @@ function parlayTitle(w, legs){
 // a parlay's legs, one row each, under a Show legs tap (Dec 27 2026, Kyle: "Could you add the parlay legs or will that take up too much space?"):
 // pick and line, game and start, the leg's price at the book, its edge vs Pinnacle's no-vig price when bet (Parlay_Legs S, saved from Dec 27
 // for bets logged from a boost) and its CLV once it closes (O), with won, lost or push. Folded by default; kept open while the app is open.
-let legsOpen={}, histWantsLegs=false;
+let legsOpen={}, histWantsLegs=false, legForm=null;
+// a leg's own line as the book shows it (Dec 29 2026, Kyle: fix a leg whose line moved before he placed it). Spreads keep the team's own
+// line at the end of the selection ("Clemson Tigers -3.5") and the home team's line in Parlay_Legs K; totals and props keep it in K
+function legOwnLine(l){ const m=String(l.market||"");
+  if(/^moneyline$/i.test(m)) return null;
+  if(/^spread$/i.test(m)){ const x=String(l.sel||"").match(/([+-]?\d+(?:\.\d+)?)$/); if(x) return Number(x[1]); const v=num(l.line); return v==null?null:(String(l.side||"").toLowerCase()==="home"?v:-v); }
+  return num(l.line); }
+function lineTxt(m,v){ return /^spread$/i.test(String(m||""))&&v>0?"+"+v:String(v); }
+// the same leg at a new own line: {line (as saved, home line for spreads), sel (selection text with the new line)}
+function legAtLine(l, own){ const m=String(l.market||""), sel=String(l.sel||"");
+  if(/^spread$/i.test(m)) return {line:String(l.side||"").toLowerCase()==="home"?own:-own, sel:cleanSel(sel,"Spread")+" "+lineTxt(m,own)};
+  if(/^total$/i.test(m)) return {line:own, sel:sel.split(/\s+/)[0]+" "+own};
+  const old=String(l.line==null?"":l.line).trim();   // a prop: the boost card's text has the line in it ("Jalen Brunson Over 5.5 Assists"); Parlay_Legs L has the player only
+  return {line:own, sel:old?sel.replace(new RegExp("(^|\\s)"+old.replace(/[.+]/g,"\\$&")+"(?=\\s|$)"),"$1"+own):sel}; }
+// replace the last place a line shows in a piece of the bet's title; null when it isn't there
+function swapLast(text, a, b){ const t=String(text), i=t.lastIndexOf(a); return i<0?null:t.slice(0,i)+b+t.slice(i+a.length); }
+// the line and price boxes for one leg; ML gets a price box only
+function legEditRow(label, l, own, price){
+  const r=el("div","full legedit"), ln=own!=null?inp("Line",lineTxt(l.market,own),"decimal"):null, pr=inp("Price",price!=null?amer(price):"","decimal");
+  r.append(el("div","mu",label)); const g=el("div","row"); if(ln) g.append(ln); g.append(pr); r.append(g);
+  return {node:r, line:()=>ln?num(val(ln)):null, price:()=>num(val(pr))}; }
+// Edit legs on an open parlay: a leg's line or price as you actually got it. Writes that leg's Parlay_Legs row (K line, L selection,
+// M price) and the bet's selection text on Wagers (F), in one step that first checks the rows still hold this bet. The parlay's own odds stay.
+function editLegsForm(w, legs){
+  const f=el("form","log"), msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Save legs"), cancel=el("button","btn alt","Cancel");
+  save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ legForm=null; renderOpen(); };
+  const rows=legs.map(l=>({l, own:legOwnLine(l), ui:legEditRow(legLabel(l)+(l.matchup?" · "+l.matchup:""), l, legOwnLine(l), l.price)}));
+  f.append(el("p","mu full","Change a leg's line or price to what the book gave you. The parlay's total odds stay as they are; fix those with Fix payout."));
+  rows.forEach(x=>f.append(x.ui.node)); row.append(save,cancel); f.append(row,msg);
+  f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return;
+    const chg="that row changed on the sheet. Tap Refresh.", t=parlayTitleMap(w,legs), parts=t?t.parts.slice():null;
+    const checks=[...rowChecks(w,chg)], writes=[], done=[]; let titleMiss=false, bad="";
+    rows.forEach((x,i)=>{ const l=x.l, own=x.ui.line(), p=x.ui.price();
+      if(x.own!=null&&own==null) bad="Enter each line as a number, like -3.5 or 50.";
+      if(p==null||Math.abs(p)<100) bad="Enter each price like -110 or +150.";
+      const lineCh=x.own!=null&&own!=null&&own!==x.own, priceCh=p!=null&&Math.abs(p)>=100&&p!==l.price;
+      if(!lineCh&&!priceCh) return;
+      if(!l.prow){ bad="This leg's row on Parlay_Legs isn't loaded. Tap Refresh."; return; }
+      const nv=lineCh?legAtLine(l,own):{line:l.line, sel:l.sel}, rg=`Parlay_Legs!A${l.prow}:M${l.prow}`;
+      writes.push({range:`Parlay_Legs!K${l.prow}:M${l.prow}`,values:[[nv.line==null?"":nv.line, nv.sel, amer(priceCh?p:l.price)]]});
+      checks.push({range:rg,col:0,is:[String(w.row)],msg:chg},{range:rg,col:4,is:[String(l.n)],msg:chg},{range:rg,col:11,is:[String(l.sel||"").trim()],msg:chg});
+      done.push(legLabel(Object.assign({},l,nv))+(priceCh?" at "+amer(p):""));
+      if(lineCh){ const k=parts?t.idx.indexOf(i):-1, a=lineTxt(l.market,x.own), b=lineTxt(l.market,own);
+        const nt=k>=0?(swapLast(parts[k],a,b)||swapLast(parts[k],String(x.own),String(own))):null; if(nt) parts[k]=nt; else titleMiss=true; } });
+    if(bad){ msg.textContent=bad; return; }
+    if(!writes.length){ msg.textContent="Nothing changed."; return; }
+    const title=parts?parts.join(", ")+t.tail:null; if(title&&title!==w.sel) writes.push({range:`Wagers!F${w.row}`,values:[[title]]});
+    busy=true; save.disabled=cancel.disabled=true; msg.textContent="Saving…";
+    try{ const res=await saveChange("legs",w.row,w.sel+": legs fixed",{id:txId(),checks,writes});
+      legForm=null; busy=false; status(savedText(res,"Fixed: "+done.join(", ")+"."+(titleMiss?" The bet's name on Wagers still shows the old line; change it there if you like.":"")),true);
+      if(res.queued) renderAll(); else { hLegsAt=0; await load(); hedgeLegsLoad(true); } }
+    catch(e){ busy=false; msg.textContent=errText(e); save.disabled=cancel.disabled=false; } };
+  return f; }
 function legLabel(l){   // Parlay_Legs L already holds "Team +3.5" / "Over 52.5"; props keep the bare player name
   const s=l.sel||"", m=l.market||"", ln=l.line;
   if(/^(spread|total)$/i.test(m)) return s;
@@ -3720,6 +3774,19 @@ function pbLogForm(b, lg){
   oi.addEventListener("input",recheck); si.addEventListener("input",()=>{ stakeMine=true; });
   recheck();
   const payB=payoutBox(oi,si,null,()=>{ stakeMine=true; });   // a payout is for the stake you bet, so the Stake box stops following the EV
+  // fix a leg before logging (Dec 29 2026, Kyle: a total moved from Over 50.5 to Over 50 before he placed it): the line and price you got
+  // go on Parlay_Legs and in the bet's name on Wagers. A leg whose line you change loses its Pinnacle chance (that was for the old line),
+  // so EV when bet isn't saved for the bet. The EV above uses the suggested lines and prices.
+  const fixBox=el("details","full legfix"), fixRows=[]; fixBox.append(el("summary",null,"Fix a leg (line or price changed at the book)"));
+  const fixFill=()=>{ fixBox.querySelectorAll(".legedit").forEach(n=>n.remove()); fixRows.length=0;
+    lg.best.legs.forEach(x=>{ const own=x.prop?num(x.line):(x.market==="Moneyline"?null:ownLine({market:x.market,sel:x.sel,line:x.line,side:x.side}));
+      const ui=legEditRow(pbLegText(x)+(x.matchup?" · "+x.matchup:""), x, own, x.us); fixRows.push({x,own,ui}); fixBox.append(ui.node); }); };
+  fixFill();
+  const legsAsGot=()=>{ let bad=""; const out=fixRows.map(({x,own,ui})=>{ const l=ui.line(), p=ui.price(); let y=x;
+      if(own!=null&&l==null) bad="Enter each line as a number, like -3.5 or 50."; if(p==null||Math.abs(p)<100) bad="Enter each leg's price like -110 or +150.";
+      if(own!=null&&l!=null&&l!==own) y=Object.assign({},y,legAtLine({market:x.prop?"Prop":x.market,sel:x.sel,line:x.line,side:x.side},l),{fair:null});
+      if(p!=null&&Math.abs(p)>=100&&p!==x.us) y=Object.assign({},y,{us:p,dec:toDec(p)});
+      return y; }); return bad?{bad}:{legs:out}; };
   // recheck before you bet (Dec 27 2026, Kyle: "Do all 5"): fresh Pinnacle lines and props when the form opens, then each leg's price now
   const fresh=el("p","full mu","Checking today's prices…");
   const fill=()=>{ const now=Date.now(), pool=pbAllLegs(), cur=lg.best.legs.map(x=>pool.find(y=>pbLegId(y)===pbLegId(x)&&bookKey(y.book)===bookKey(x.book))), notes=[];
@@ -3728,16 +3795,17 @@ function pbLogForm(b, lg){
       else if(y.us!==x.us) notes.push(pbLegText(x).replace(/ [+-]\d+$/,"")+" moved from "+amer(x.us)+" to "+amer(y.us)); });
     if(cur.some(y=>!y)){ fresh.className="full err"; fresh.textContent=notes.join(". ")+". Pick another bet for this boost, or Cancel."; return; }
     const sc=(sgp?pbSgpScore:pbScore)(b,cur); if(!sc){ fresh.className="full err"; fresh.textContent="With today's prices this bet no longer meets the boost's minimum odds."; return; }
-    lg.best=Object.assign({},lg.best,sc,{legs:cur}); recheck();
+    lg.best=Object.assign({},lg.best,sc,{legs:cur}); recheck(); if(!fixBox.open) fixFill();
     const ok=sc.ev*100>=bar; fresh.className="full "+(ok?"ok":"err");
     fresh.textContent=(notes.length?notes.join(". ")+". ":"Prices checked just now, no change. ")+"EV now "+edgeTxt(sc.ev*100)+" at "+(sgp?"the estimated ":"")+"boosted "+amer(decToAmer(sc.pay))+(ok?".":", under your "+bar+"% bar, so skipping it is fine."); };
   if(lg.checkedAt&&Date.now()-lg.checkedAt<180e3) fill();
   else { lg.checkedAt=Date.now(); Promise.all([new Promise(r=>pinLinesFresh(r)), get("Props_Lines!A2:R3000").then(async v=>{ pbProps=pbPropLegs(v); await pbTeamsLoad(); }).catch(()=>{})]).then(fill,fill); }
-  f.append(fresh,odds,stake,...payB.nodes,live,el("p","mu full",sgp?"Books often price an "+(pbSgpX(b)?"SGPx":"SGP")+" below its legs multiplied, so check the boosted odds in the book's bet slip. Logged as one Wagers row marked "+(pbSgpX(b)?"SGPx":"SGP")+", kept apart in Stats, with each leg saved so its close and result are tracked. The boost is marked used.":"Logged as one Wagers row at the boosted odds, with each leg saved so its closing line gives this bet a CLV. The boost is marked used."),row,msg);
+  f.append(fresh,odds,stake,...payB.nodes,live,fixBox,el("p","mu full",sgp?"Books often price an "+(pbSgpX(b)?"SGPx":"SGP")+" below its legs multiplied, so check the boosted odds in the book's bet slip. Logged as one Wagers row marked "+(pbSgpX(b)?"SGPx":"SGP")+", kept apart in Stats, with each leg saved so its close and result are tracked. The boost is marked used.":"Logged as one Wagers row at the boosted odds, with each leg saved so its closing line gives this bet a CLV. The boost is marked used."),row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return; const o=num(val(odds)), st=num(val(stake));
     if(!(o&&Math.abs(o)>=100)){ msg.textContent="Enter odds like +350."; return; } if(!(st>0)){ msg.textContent="Enter a stake."; return; }
     busy=true; save.disabled=true; msg.textContent="Saving…";
-    try{ const res=await pbSaveBet(b, lg.best.legs, o, st, 0); pbLog=null; busy=false; pbMsg=res.queued?"Saved on this phone; it goes to Wagers when you're back online, and its legs and the used mark right after.":"Logged: "+b.book+" "+(single?pbLegText(lg.best.legs[0]):sgp?(pbSgpX(b)?"SGPx":"SGP"):lg.best.legs.length+"-leg parlay")+" at "+amer(o)+", "+m2(st)+"."+(res.legsOk?" Boost marked used.":" "+res.legsNote)+(res.recNote?" "+res.recNote:"");
+    const got=legsAsGot(); if(got.bad){ msg.textContent=got.bad; fixBox.open=true; return; }
+    try{ const res=await pbSaveBet(b, got.legs, o, st, 0); pbLog=null; busy=false; pbMsg=res.queued?"Saved on this phone; it goes to Wagers when you're back online, and its legs and the used mark right after.":"Logged: "+b.book+" "+(single?pbLegText(lg.best.legs[0]):sgp?(pbSgpX(b)?"SGPx":"SGP"):lg.best.legs.length+"-leg parlay")+" at "+amer(o)+", "+m2(st)+"."+(res.legsOk?" Boost marked used.":" "+res.legsNote)+(res.recNote?" "+res.recNote:"");
       b.status=res.legsOk?"Used":b.status; renderPB(); load(); }
     catch(e){ busy=false; msg.textContent=errText(e)+partNote(); save.disabled=false; } };
   return f;

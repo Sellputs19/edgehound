@@ -75,6 +75,24 @@ const spans=r=>{ const t=$("#ptitle-"+r); return t?[...t.querySelectorAll("span"
     a.ok(/CLV pending/.test(rows[1])&&!/edge/.test(rows[1]),"no fair saved: no edge; CLV pending");
     a.ok(/^✓ Jalen Brunson Over 5\.5 Assists -120/.test([...$("#plegs-"+(R0+4)).closest(".card").querySelectorAll("details.legs .leg")][0].textContent),"prop leg label");
     const lost=$("#plegs-"+(R0+2)).closest(".card").querySelector("details.legs .lg-lost"); a.ok(lost&&/^✗ /.test(lost.textContent),"lost leg marked"); }
+  { // Edit legs on an open parlay (Dec 29 2026): a leg's line and price as the book gave them -> Parlay_Legs K:M and the bet's name on Wagers F
+    const wrote=[], all=sheet["Wagers!A2:AF5000"], old=mcp.callTool;
+    mcp.callTool=async(srv,tool,inp)=>{ if(tool==="get_values"){ let m=/^Wagers!A(\d+):L\1$/.exec(inp.range); if(m){ const r=all[+m[1]-2]; return {payload:{values:r?[r.slice(0,12)]:[]}}; }
+        m=/^Parlay_Legs!A(\d+):M\1$/.exec(inp.range); if(m){ const r=legs[+m[1]-2]; return {payload:{values:r?[r.slice(0,13)]:[]}}; } return old(srv,tool,inp); }
+      if(tool==="update_values"){ wrote.push([inp.range,inp.values[0]]); return {payload:{}}; } return old(srv,tool,inp); };
+    const card=$("#plegs-"+(R0+3)).closest(".card"), eb=[...card.querySelectorAll("button")].find(b=>b.textContent==="Edit legs"); a.ok(eb,"open parlay has Edit legs");
+    click(eb); await sleep(50);
+    const f=$("#plegs-"+(R0+3)).closest(".card").querySelector("form"), ins=[...f.querySelectorAll(".legedit input")];
+    a.strictEqual(ins.length,5,"line+price, line+price, price (ML)"); a.deepStrictEqual(Array.from(ins,i=>i.value),["52.5","-112","-3.5","-110","+150"],"boxes start at the saved line and price");
+    ins[0].value="52"; ins[2].value="-4"; ins[4].value="+145";
+    f.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
+    const pr=n=>{ const i=legs.findIndex(r=>r[0]===String(R0+3)&&r[4]===String(n)); return i+2; };
+    const by=Object.fromEntries(wrote.map(([r,v])=>[r,JSON.parse(JSON.stringify(v))])); console.log("EDIT WRITES:",JSON.stringify(wrote));
+    a.deepStrictEqual(by["Parlay_Legs!K"+pr(1)+":M"+pr(1)],[52,"Over 52","-112"],"total: line and selection");
+    a.deepStrictEqual(by["Parlay_Legs!K"+pr(2)+":M"+pr(2)],[-4,"Seattle Seahawks -4","-110"],"home spread: K holds the home line");
+    a.deepStrictEqual(by["Parlay_Legs!K"+pr(3)+":M"+pr(3)],["","Green Bay Packers","+145"],"moneyline: price only");
+    a.deepStrictEqual(by["Wagers!F"+(R0+3)],["Over 52, Seattle Seahawks -4, Green Bay Packers ML (25% boost)"],"bet name follows the new lines");
+    mcp.callTool=old; }
   { // History cards get the same Show legs list (open bets show there too under All)
     w.document.querySelector("#t-hist").click(); await new Promise(r=>setTimeout(r,300));
     const s=w.document.querySelector("#h-frame"); s.value="month"; s.dispatchEvent(new w.Event("change",{bubbles:true})); await new Promise(r=>setTimeout(r,100)); w.document.querySelectorAll("#hist details:not(.legs)").forEach(x=>{ x.open=true; x.dispatchEvent(new w.Event("toggle")); }); await new Promise(r=>setTimeout(r,100));
