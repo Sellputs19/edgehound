@@ -19,6 +19,11 @@ const w=dom.window, d=w.document, $=s=>d.querySelector(s), sleep=ms=>new Promise
 const click=e=>e.dispatchEvent(new w.MouseEvent("click",{bubbles:true}));
 (async()=>{
   await sleep(1200);
+  // header counts open their screens (Dec 29 2026)
+  { const sp=t=>[...$("#stats").querySelectorAll("span.go")].find(x=>x.textContent.includes(t));
+    a.ok(sp("Open bets")&&sp("Picks to look at")&&![...$("#stats").querySelectorAll("span.go")].some(x=>/Your unit/.test(x.textContent)),"two tappable counts");
+    click(sp("Open bets")); await sleep(100); a.ok(!$("#v-open").classList.contains("hidden")&&$("#v-picks").classList.contains("hidden"),"Open bets count opens Open bets");
+    click(sp("Picks to look at")); await sleep(100); a.ok(!$("#v-picks").classList.contains("hidden")&&$("#v-open").classList.contains("hidden"),"Picks count opens Picks"); }
   click($("#t-stats")); await sleep(200);
   a.ok($("#st-sec-boost"),"Boosts chip"); click($("#st-sec-boost")); await sleep(200);
   const t=$("#statsview").textContent; console.log("BOOSTS:",t);

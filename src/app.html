@@ -31,6 +31,9 @@ header .eh-gear{float:right;margin:0 0 0 10px;min-height:36px;padding:0 12px;bor
 .stats{display:flex;flex-wrap:wrap;align-items:center;gap:10px 0;margin-top:14px;font-size:12.5px;color:rgba(255,255,255,.82)}
 .stats>span:not(.fresh){padding:0 16px;border-left:1px solid rgba(255,255,255,.22)}
 .stats>span:first-child{padding-left:0;border-left:0}
+.stats>span.go{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.stats>span.go:active{opacity:.7}
+.stats>span.go:focus-visible{outline:2px solid #fff;outline-offset:3px;border-radius:6px}
 .stats b{font-size:22px;font-weight:700;display:block;line-height:1.15;color:#fff;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .stats .fresh{flex-basis:100%;order:9;font-size:12.5px;opacity:.85}
 .stats .chip{order:8;min-height:36px;background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35);color:#fff}
@@ -118,6 +121,7 @@ details[open]>summary::after{transform:rotate(45deg)}
 .health span.bad{background:var(--pink);color:var(--pinkink);font-weight:600}
 
 /* forms inside cards */
+.card.jump{outline:2px solid var(--green);outline-offset:2px;transition:outline-color .6s}
 form.log{margin-top:14px;padding-top:14px;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 section>form.log{margin-top:6px;padding:16px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);box-shadow:var(--shadow)}
 
@@ -1359,9 +1363,22 @@ function renderStats(){
   const open=wagers.filter(w=>w.result==="Pending"||w.result==="");
   const now=Date.now(), up=upcoming(picks,rule,now);
   const at=[["Picks to look at",String(up.filter(p=>!p.placed&&!p.placed2&&!skips[skipKey(p.event,p.market,p.sel)]).length)],["Open bets",String(open.length)],["Your unit","$"+unit]];
-  at.forEach(([k,v])=>{const s=el("span"); s.append(el("b",null,v), k); st.append(s);});
+  // the two counts open their screens (Dec 29 2026, Kyle: "click on picks to look at or the open bets at the top and it will take me to the
+  // appropriate screen"): Picks to look at opens Picks at the first pick you haven't placed; Open bets opens Open bets
+  const go=[()=>openPicksToLook(), ()=>{ $("#t-open").click(); window.scrollTo(0,0); }, null];
+  at.forEach(([k,v],i)=>{const s=el("span"); s.append(el("b",null,v), k);
+    if(go[i]){ s.className="go"; s.setAttribute("role","button"); s.tabIndex=0; s.setAttribute("aria-label",v+" "+k+", open");
+      s.onclick=go[i]; s.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); go[i](); } }; }
+    st.append(s);});
   const fr=el("span","fresh"); fr.id="fresh"; st.append(fr);
   const r=el("button","chip","Refresh"); r.style.marginLeft="auto"; r.onclick=()=>{ status(""); load(true); }; st.append(r); renderFresh();   // Refresh reads all of Wagers
+}
+function openPicksToLook(){
+  $("#t-picks").click();
+  const go=()=>{ const c=document.querySelector("#picks .card:not(.placed)")||document.getElementById("picks"); if(!c) return;
+    const n=document.querySelector("nav"), off=(n?n.getBoundingClientRect().height:0)+12;
+    window.scrollTo(0,Math.max(0,c.getBoundingClientRect().top+window.scrollY-off)); };
+  go(); if(window.requestAnimationFrame) requestAnimationFrame(go);
 }
 function renderRules(){
   const b=$("#rules"); b.textContent="";
@@ -3662,6 +3679,7 @@ function renderPB(){
     const rf=el("button","btn alt","Refresh prices"); rf.type="button"; rf.onclick=()=>pbLoad(true); r.append(rf); box.append(r); }
   else box.append(pbAddForm());
   box.append(pbBonusCard(legs,now));
+  pbJumpScroll();
 }
 // ---- Boost bets on the Picks tab (Dec 24 2026, Kyle: "add the boosts to the picks tab", a filter option to view parlays, Skip removes it from
 // that list but it stays in Your boosts, and they show in My Telegram alerts too). A boost bet here = an open boost whose best bet right now
@@ -3744,16 +3762,38 @@ function pbPickCard(x){
   c.append(el("div","ok",pbBoostNote(b,best)+pbParText(b,best)+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(x.stake?pbBetWord(b)+x.stake+" · expected profit "+m2(best.ev*x.stake):"")+(best.capped?" · bet held to the $"+b.maxWin+" max extra winnings, so all of it gets the boost":"")));
   const r=el("div","row"), lg=el("button","btn","Log this bet"), sk=el("button","btn alt","Skip");
   lg.type=sk.type="button";
-  lg.onclick=()=>{ pbLog={row:b.row, best, stake:x.stake}; pbMsg=""; showView("boost"); renderBoost(); renderPB();
-    const f=$("#pbview form.log"); if(f&&f.scrollIntoView) setTimeout(()=>f.scrollIntoView({block:"center",behavior:"smooth"}),60); };
+  lg.onclick=()=>pbJumpTo(b, {row:b.row, best, stake:x.stake});
   sk.onclick=()=>{ pbSkips[pbSkipKey(b)+"#"+pbSig(best.legs)]=Date.now(); store.set("pbSkips2",pbSkips); delete pbPins[pbSkipKey(b)]; store.set("pbPins",pbPins); renderPicks(); };
   r.append(lg,sk); c.append(r);
   return c;
 }
 // redraw Picks once the boost data it waited for has loaded, or failed (so an error shows instead of "Loading" forever)
 function pbPicksRefresh(){ if(pbPicksWant&&(pbPicksOnly||rule==="tg")&&!pbBusy&&!boostPinBusy&&((pbRows&&boostPinRows)||pbErr||boostPinErr)){ pbPicksWant=false; renderRules(); renderPicks(); } }
+// Log this bet on Picks opens that exact boost (Dec 29 2026, Kyle: "when I press log bet from the pick tab ... take me to the actual boost on
+// the boost tab? Right now it just defaults to the top of boosts"): before, the tab's link scroll (hashchange) put the page back at the top
+// after the jump, and a Sportsbook filter could hide the boost. Now the filter opens up if it would hide it, the page scrolls to the boost's
+// card with its log form open (legs and bet filled in), and it scrolls there again if the boost list redraws in the next few seconds,
+// until you touch or scroll the page yourself.
+let pbJump=null, pbHashKeep=false;
+function pbJumpTo(b, lg){
+  pbLog=lg; pbMsg=""; pbForm=false;
+  if(pbFBook!=="all"&&bookKey(b.book)!==pbFBook) pbFBook="all";
+  pbJump={row:b.row, until:Date.now()+5000};
+  const stop=()=>{ pbJump=null; ["touchstart","wheel","keydown"].forEach(t=>window.removeEventListener(t,stop)); };
+  ["touchstart","wheel","keydown"].forEach(t=>window.addEventListener(t,stop,{passive:true}));
+  pbHashKeep=location.hash!=="#boost"; showView("boost"); renderBoost(); renderPB();
+}
+function pbJumpScroll(){
+  if(!pbJump) return; if(Date.now()>pbJump.until){ pbJump=null; return; }
+  const c=document.getElementById("pb-card-"+pbJump.row); if(!c) return;
+  const go=()=>{ const n=document.querySelector("nav"), off=(n?n.getBoundingClientRect().height:0)+12, f=c.querySelector("form.log");
+    let top=c.getBoundingClientRect().top+window.scrollY-off;
+    if(f){ const fb=f.getBoundingClientRect().bottom+window.scrollY+12, vh=window.innerHeight||800; if(fb-top>vh-off) top=Math.max(top,fb-vh); }   // keep the form on screen
+    window.scrollTo(0,Math.max(0,top)); c.classList.add("jump"); setTimeout(()=>c.classList.remove("jump"),1600); };
+  go(); if(window.requestAnimationFrame) requestAnimationFrame(go);
+}
 function pbCard(b, legs, now, planned){
-  const c=el("div","card"); c.append(el("div","sel",pbHead(b)));
+  const c=el("div","card"); c.id="pb-card-"+b.row; c.append(el("div","sel",pbHead(b)));
   c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):b.sports?" · "+b.sports:"")+(b.bets!=="both"&&b.kind!=="sgp"?" · "+(b.bets.startsWith("prop")?"props only":"game lines only"):"")+(b.note?" · "+b.note:"")));
   // while Log this bet is open, show the exact bet it logs (Dec 26 2026, Kyle: a 4-leg bet picked on Picks opened here as the 3-leg best,
   // because Picks leaves out skipped bets and this card didn't)
@@ -4294,7 +4334,7 @@ document.addEventListener("visibilitychange",()=>{ if(!document.hidden) tickScan
 focusPick=readFocus(location.hash); if(focusPick){ try{ history.replaceState(null,"",location.pathname+location.search); }catch(e){} }
 // a view opens from a link, also while the app is already open (a tapped boost alert; review fix, Dec 28 2026, before only pick links did)
 function openHashView(h){ if(h==="#scans") showView("scans"); else if(h==="#money") showView("money"); else if(h==="#open") $("#t-open").click(); else if(h==="#add") $("#t-add").click(); else if(h==="#stats") $("#t-stats").click(); else if(h==="#hist") $("#t-hist").click(); else if(h==="#boost") $("#t-boost").click(); else return false; return true; }
-window.addEventListener("hashchange",()=>{ const k=readFocus(location.hash); if(!k){ if(openHashView(location.hash)) window.scrollTo(0,0); return; } focusPick=k; focusDone=false; showView("picks"); renderPicks(); window.scrollTo(0,0); });
+window.addEventListener("hashchange",()=>{ const k=readFocus(location.hash); if(!k){ if(pbHashKeep&&location.hash==="#boost"){ pbHashKeep=false; return; } if(openHashView(location.hash)) window.scrollTo(0,0); return; } focusPick=k; focusDone=false; showView("picks"); renderPicks(); window.scrollTo(0,0); });
 openHashView(location.hash);
 // open straight away with what this phone saw last time; the sheet is read again right after
 { let sn=null; try{ sn=JSON.parse(localStorage.getItem("btp.snap")||"null"); }catch(e){}

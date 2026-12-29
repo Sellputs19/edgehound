@@ -85,6 +85,18 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.strictEqual(w.pbSgpStake(0.09,4,null),null,"under 10% EV: no bet");
     a.ok(w.pbSgpStake(0.4,4.9,null)<=25,"capped at $25");
     const full=w.pbStake(0.12,4,null), q=w.pbSgpStake(0.12,4,null); console.log("STAKE full/quarter",full,q); a.ok(q<full,"smaller than a regular bet"); }
+  // Log this bet on Picks opens that exact boost on the Boost tab, with its log form open, and stays there (Dec 29 2026)
+  { const rows=w.parsePB(sheet["Parlay_Boosts!A2:Z200"]), xb=rows[3], best=w.pbBest(xb,w.pbAllLegs(),Date.now()); a.ok(best,"SGPx best for the jump test");
+    const ys=[]; w.scrollTo=(x,y)=>ys.push(y); const gb=w.Element.prototype.getBoundingClientRect;
+    w.Element.prototype.getBoundingClientRect=function(){ const r=gb.call(this); return this.id==="pb-card-"+xb.row?Object.assign({},r,{top:900,bottom:1200}):r; };
+    click($("#t-picks")); await sleep(300); ys.length=0;
+    const pc=w.pbPickCard({b:xb,best,stake:5}); d.body.append(pc);
+    click([...pc.querySelectorAll("button")].find(x=>x.textContent==="Log this bet")); await sleep(600);
+    const card=d.getElementById("pb-card-"+xb.row); console.log("JUMP scrolls:",JSON.stringify(ys),"hash",w.location.hash);
+    a.ok(!$("#v-boost").classList.contains("hidden"),"Boost tab open");
+    a.ok(card&&card.querySelector("form.log"),"that boost's log form is open");
+    a.strictEqual(ys[ys.length-1],888,"page left at that boost, not sent back to the top");
+    w.Element.prototype.getBoundingClientRect=gb; w.scrollTo=()=>{}; pc.remove(); }
   // log one: odds start at the estimate, typed odds recheck EV and the stake
   const c0=cards()[0], est=c0.textContent.match(/boosted (\+\d+)/)[1];
   click([...c0.querySelectorAll("button")].find(b=>b.textContent==="Log this bet")); await sleep(300);
