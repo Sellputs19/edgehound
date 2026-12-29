@@ -37,7 +37,7 @@ const legs=[L(R0,"BetMGM",1,"San Antonio Spurs @ New York Knicks","Total","under
   L(R0+7,"FanDuel",2,"Philadelphia 76ers @ Los Angeles Lakers","Points","Under",12.5,"Walker Kessler",-102,"Win"),
   L(R0+7,"FanDuel",3,"Denver Nuggets @ Golden State Warriors","Moneyline","home",null,"Golden State Warriors",166,"Win"),
   L(R0+8,"Caesars",1,"X @ A","Moneyline","home",null,"A",-110,"Win"), L(R0+8,"Caesars",2,"Y @ B","Moneyline","home",null,"B",-110),
-  L(R0+8,"Caesars",3,"Z @ C","Moneyline","home",null,"C",-110)];
+  L(R0+8,"Caesars",3,"Z @ C","Moneyline","home",null,"C",-110).map((v,i)=>i===13?iso(now+3600e3):v)];   // C starts first: it's the next leg
 const sheet=Object.assign({},fx,{"Wagers!A2:AF5000":base.concat(wag),"Parlay_Legs!A2:S2000":legs,"Pinnacle_Lines!A2:X1500":[],"Sharp_Scan!A2:X250":[],"Sharp_Scan!A2:X3000":[]});
 const errs=[];
 const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range];
@@ -55,18 +55,22 @@ const spans=r=>{ const t=$("#ptitle-"+r); return t?[...t.querySelectorAll("span"
   a.strictEqual(line(R0),"1 leg left: Under 214.5 · San Antonio Spurs @ New York Knicks"); a.ok($("#hedge-"+R0),"Hedge still there");
   a.deepStrictEqual(spans(R0),["lg-won:Wyoming Cowboys ML","lg-won:UNLV Rebels ML"]);
   a.strictEqual($("#ptitle-"+R0).textContent,"Under 214.5, Wyoming Cowboys ML, UNLV Rebels ML (15% boost)");
-  a.strictEqual(line(R0+1),"2 of 4 legs left · 2 won"); a.ok(!$("#hedge-"+(R0+1)));
+  a.strictEqual(line(R0+1),"2 of 4 legs left · 2 won · next: Green Bay Packers +3.5"); a.ok(!$("#hedge-"+(R0+1)));
   a.deepStrictEqual(spans(R0+1),["lg-won:Philadelphia Eagles +6.5","lg-won:Wyoming Cowboys ML"]);
   a.strictEqual(line(R0+2),"Lost leg: Green Bay Packers +3.5. The next scan marks this parlay a loss."); a.ok($("#plegs-"+(R0+2)).classList.contains("neg"));
   a.deepStrictEqual(spans(R0+2),["lg-lost:Green Bay Packers +3.5"]); a.ok(!$("#hedge-"+(R0+2)));
-  a.strictEqual(line(R0+3),"3 legs, none graded yet"); a.strictEqual(spans(R0+3),null,"plain title when nothing graded");
+  a.strictEqual(line(R0+3),"3 legs, none graded yet · next: Over 52.5"); a.strictEqual(spans(R0+3),null,"plain title when nothing graded");
   a.strictEqual(line(R0+4),"All legs graded: 2 won, 1 leg pushed or void (drops out of the parlay). Settle this one by hand.");
   a.deepStrictEqual(spans(R0+4),["lg-won:Jalen Brunson Over 5.5 Assists","lg-won:Los Angeles Lakers ML","lg-push:Davion Mitchell Over 2.5 Rebounds"]);
-  a.strictEqual(line(R0+5),"2 of 3 legs left · 1 won"); a.strictEqual(spans(R0+5),null,"title that doesn't split stays plain");
+  a.strictEqual(line(R0+5),"2 of 3 legs left · 1 won · next: D"); a.strictEqual(spans(R0+5),null,"title that doesn't split stays plain");
   a.strictEqual(line(R0+6),null,"no saved legs: nothing new"); a.strictEqual(spans(R0+6),null);
   a.strictEqual(line(R0+7),"All 3 legs won. The next scan marks this parlay a win.");
   a.deepStrictEqual(spans(R0+8),["lg-won:A ML"],"matched by selection, not order");
-  a.strictEqual(line(R0+8),"2 of 3 legs left · 1 won");
+  a.strictEqual(line(R0+8),"2 of 3 legs left · 1 won · next: C ML");
+  // Open bets sorts parlays by their next leg without a result (Dec 29 2026): C starts in an hour, the other parlays' legs in 6 hours
+  { const cards=[...$("#open").querySelectorAll(".card")], at=r=>cards.findIndex(c=>c.querySelector("#plegs-"+r));
+    console.log("ORDER:",[R0,R0+1,R0+3,R0+8].map(at)); a.ok(at(R0+8)>=0&&at(R0+8)<at(R0+1)&&at(R0+8)<at(R0)&&at(R0+8)<at(R0+3),"parlay with the soonest next leg first");
+    const top=cards[at(R0+8)].querySelector(".top .when").textContent; console.log("WHEN:",top); a.ok(/^Next leg (Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(top)||/^Next leg \d/.test(top),"shows the next leg's time"); }
   { // Show legs (Dec 27 2026): folded by default, one row per leg with price, edge when bet, CLV, and the won/lost mark
     const card=$("#plegs-"+(R0+3)).closest(".card"), det=card.querySelector("details.legs");
     a.ok(det&&!det.open&&/Show legs \(3\)/.test(det.querySelector("summary").textContent),"legs folded by default");

@@ -1768,7 +1768,10 @@ function exposureText(x){ if(!x||!(x.risk>0)) return "";
   return "All open bets: "+usd(x.risk)+" cash at risk"+(x.pct!=null?" ("+x.pct.toFixed(1)+"% of your bankroll)":"")+(t&&t.amt>0?". Most on one game: "+t.name+", "+usd(t.amt)+(parts?" ("+parts+")":""):"")+"."; }
 function renderOpen(){
   const box=$("#open"); box.textContent="";
-  const key=w=>w.start||(w.day!=null?w.day+0.9999:1e9); // no start time: after that day's timed games
+  // soonest next game first (Dec 29 2026, Kyle: "show the games starting soonest including parlays? Once a leg of the parlay is graded, it would
+  // then resort by the next soonest games"): a parlay sorts by its next leg without a result, so a leg being played keeps it near the top until
+  // that leg is graded; no start time: after that day's timed games
+  const key=w=>{ const nl=nextLegOf(w); if(nl) return nl.startMs; return w.start?serialToMs(w.start):w.day!=null?serialToMs(w.day+0.9999):Infinity; };
   const open=wagers.filter(w=>w.result==="Pending"||w.result==="").sort((a,b)=>key(a)-key(b)||a.row-b.row);
   if(open.some(w=>/^parlay$/i.test(String(w.market||"").trim()))) hedgeLegsLoad();   // legs for the Hedge button (one leg left)
   if(!open.length){ box.append(el("p","empty","No open bets. Bets from the scan settle by themselves within about 30 minutes of the result.")); return; }
@@ -1806,9 +1809,14 @@ function betEdgeLine(w, open, rows){
   if(c&&c.close>0&&w.odds) parts.push(["CLV vs "+lb+" ",pc((c.close*toDec(w.odds)-1)*100)]);
   if(!parts.length) return null;
   const d=el("div","mu clv"); parts.forEach((p,i)=>{ if(i) d.append(" · "); d.append(...p); }); return d; }
+// a parlay's next leg that matters: the soonest leg with no result yet (null for singles, parlays with a lost leg, or legs not loaded)
+function nextLegOf(w){
+  const pl=parlayLegsOf(w); if(!pl||pl.some(l=>legKind(l)==="lost")) return null;
+  const left=pl.filter(l=>legKind(l)==="left"&&l.startMs).sort((a,b)=>a.startMs-b.startMs); return left[0]||null;
+}
 function openCard(w){
-    const c=el("div","card"), top=el("div","top"), st=w.start, began=st&&serialToMs(st)<=Date.now();
-    top.append(el("span","tag",w.sport+" · "+w.market), el("span",began?"when began":"when",st?(began?"Started ":"")+azText(serialToMs(st),true):String(w.date)+", no start time"));
+    const c=el("div","card"), top=el("div","top"), st=w.start, nl=nextLegOf(w), stMs=nl?nl.startMs:st?serialToMs(st):null, began=stMs&&stMs<=Date.now();
+    top.append(el("span","tag",w.sport+" · "+w.market), el("span",began?"when began":"when",stMs?(nl?"Next leg "+(began?"started ":""):began?"Started ":"")+azText(stMs,true):String(w.date)+", no start time"));
     const pl=parlayLegsOf(w);
     c.append(top, (pl&&parlayTitle(w,pl))||el("div","sel",w.sel+(w.market!=="Moneyline"&&w.line!==""&&w.line!=="0"?" "+w.line:"")), el("div","mu",w.matchup||""));
     const pr=el("div","price"), a=el("span"); a.append(el("b",null,amer(w.odds))," "+w.book); pr.append(a, el("span",null,m2(w.stake||0)+(w.bonus>0?" ("+m2(w.bonus)+" bonus)":"")+" to win $"+payout(w.odds,w.stake).toFixed(2))); c.append(pr);
@@ -1961,7 +1969,7 @@ function parlayLegLine(w, legs, hs){
   else if(!left.length) txt=push.length?"All legs graded: "+won.length+" won, "+pushTxt+". Settle this one by hand.":"All "+n+" legs won. The next scan marks this parlay a win.";
   else if(left.length===1){ const l=hs?hs.leg:left[0], own=l.market==="Prop"?l.line:hOwn(l.market,l.side,l.line);
     txt="1 leg left: "+(hs?(l.market==="Prop"?l.sel:hedgeLabel(l,l.side,own)):name(l))+" · "+l.matchup+(pushTxt?" · "+pushTxt:""); }
-  else txt=(left.length===n?n+" legs, none graded yet":left.length+" of "+n+" legs left · "+won.length+" won")+(pushTxt?" · "+pushTxt:"");
+  else { const nx=nextLegOf(w); txt=(left.length===n?n+" legs, none graded yet":left.length+" of "+n+" legs left · "+won.length+" won")+(nx?" · next: "+name(nx):"")+(pushTxt?" · "+pushTxt:""); }
   const e=el("div","mu"+(lost.length?" neg":"")); e.id="plegs-"+w.row; e.textContent=txt; return e;
 }
 // what the parlay pays: W = profit if it wins, C = cash lost if it loses, R = W + C back; a pushed or void leg comes out at its own price
