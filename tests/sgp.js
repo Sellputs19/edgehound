@@ -66,7 +66,8 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   L.forEach(ls=>{ const t=ls.join(" "); a.ok(!(/Ann A/.test(t)&&/Ann A.*Ann A/.test(t)),"not the same player twice"); });
   { const xc=xcard(); a.ok(xc,"SGPx card"); const xl=legsOf(xc); console.log("SGPX:",JSON.stringify(xl),xc.textContent.slice(0,400));
     a.strictEqual(xl.length,3,"SGPx has 3 legs"); a.ok(xl.filter(t=>/\((Nets @ Suns|Hawks @ Bulls)\)/.test(t)).length===1,"one other-game leg");
-    a.ok(/Same game pair from (New York Giants @ Detroit Lions|Hawks @ Bulls), the rest from other games/.test(xc.textContent),"pair named"); a.ok(/Est\. SGPx \+\d+/.test(xc.textContent)&&/smaller bet \$\d+/.test(xc.textContent),"SGPx price + bet");
+    a.ok(/Same game pair from (New York Giants @ Detroit Lions|Hawks @ Bulls) \((Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+:\d\d [AP]M\), the rest from other games/.test(xc.textContent),"pair named, with its start time");
+    a.ok(/\(Hawks @ Bulls\) · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+:\d\d [AP]M · edge/.test(xc.textContent),"other-game leg shows its start time"); a.ok(/Est\. SGPx \+\d+/.test(xc.textContent)&&/smaller bet \$\d+/.test(xc.textContent),"SGPx price + bet");
     const used=L.flat().map(t=>t.replace(/^• /,"").split(" (")[0]); a.ok(!names(xl).some(n=>used.includes(n)),"SGPx shares no leg with the SGP picks"); }
   const gameCard=cards().find(c=>/Giants/.test(legsOf(c).join(" "))||/only/.test(c.textContent)&&/Detroit/.test(c.textContent));
   a.ok(cards().every(c=>/Est\. SGP \+\d+ \(legs multiplied \+\d+, less \d+% for DraftKings's usual SGP cut on (low-link pairs|legs that move together)[^)]*\), boosted \+\d+ · EV \+\d+\.\d% · smaller bet \$\d+/.test(c.textContent)),"estimate and smaller bet shown");

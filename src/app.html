@@ -3626,12 +3626,15 @@ function pbPicksSection(box, only){
     const u=el("button","chip","Show skipped"); u.type="button"; u.onclick=()=>{ pbSkips={}; store.set("pbSkips2",pbSkips); renderPicks(); }; n.append(u); box.append(n); }
 }
 // the legs of a boost bet, each one tappable; with legs tapped, Find new legs swaps just those
+// a leg's game start in Arizona time, like "Tue 5:00 PM" (Dec 29 2026, Kyle: "add game times to the boost legs. It makes it easier
+// for me to find the games when betting them"); nothing when the price row carries no start time
+function pbLegWhen(g){ return g&&g.startMs?" · "+new Date(g.startMs).toLocaleString("en-US",{timeZone:"America/Phoenix",weekday:"short",hour:"numeric",minute:"2-digit"}).replace(","," "):""; }
 function pbLegList(b, best, redraw){
   const key=pbSkipKey(b), w=el("div"), multi=best.legs.length>1, tap=pbTaps[key]||(pbTaps[key]=new Set());
   if(pbSgp(b)){ const pe=best.pairEvent||String((best.legs[0]||{}).event||""), pg=best.legs.find(g=>String(g.event)===pe);
-    best.legs.forEach(g=>w.append(el("div","pbleg","• "+pbLegText(g)+(pbSgpX(b)&&String(g.event)!==pe?" ("+g.matchup+")":"")+" · edge "+edgeTxt(pbLegEv(g)*100))));
-    w.append(el("div","mu",pbSgpX(b)?"Same game pair from "+(pg?pg.matchup:"one game")+", the rest from other games. Skip shows the next best bet.":(pg&&pg.matchup?pg.matchup+" · ":"")+"Skip shows the next best pair.")); return w; }
-  best.legs.forEach((g,i)=>{ const d=el("div","pbleg",(multi?"• ":"")+pbLegText(g)+(g.prop?"":" ("+g.matchup+")")+" · edge "+edgeTxt(pbLegEv(g)*100)+(pbShaky(g).length?" · shaky price ("+pbShaky(g).join(", ")+")":"")); d.setAttribute("role","button"); d.tabIndex=0;
+    best.legs.forEach(g=>w.append(el("div","pbleg","• "+pbLegText(g)+(pbSgpX(b)&&String(g.event)!==pe?" ("+g.matchup+")":"")+(pbSgpX(b)&&String(g.event)!==pe?pbLegWhen(g):"")+" · edge "+edgeTxt(pbLegEv(g)*100))));
+    w.append(el("div","mu",pbSgpX(b)?"Same game pair from "+(pg?pg.matchup+pbLegWhen(pg).replace(" · "," ("):"one game")+(pg&&pg.startMs?")":"")+", the rest from other games. Skip shows the next best bet.":(pg&&pg.matchup?pg.matchup+pbLegWhen(pg)+" · ":"")+"Skip shows the next best pair.")); return w; }
+  best.legs.forEach((g,i)=>{ const d=el("div","pbleg",(multi?"• ":"")+pbLegText(g)+(g.prop?"":" ("+g.matchup+")")+pbLegWhen(g)+" · edge "+edgeTxt(pbLegEv(g)*100)+(pbShaky(g).length?" · shaky price ("+pbShaky(g).join(", ")+")":"")); d.setAttribute("role","button"); d.tabIndex=0;
     d.setAttribute("aria-pressed",String(tap.has(i))); d.title="Tap to swap this leg";
     d.onclick=()=>{ if(tap.has(i)) tap.delete(i); else tap.add(i); redraw(); }; w.append(d); });
   if(tap.size){ const r=el("div","row"), go=el("button","btn alt","Find new "+(tap.size===1?"leg":tap.size+" legs")), cl=el("button","btn alt","Clear"), m=el("div","mu");
@@ -3861,7 +3864,7 @@ function pbBonusCard(legs, now){
     const b={book:bk.value, kind:n===1?"single":"parlay", nmin:n, nmax:n, bets:"both", boost:0};
     const best=pbCombos(pbLegsFor(b,legs,now).filter(x=>x.dec<=12),n,n,ls=>{ const pf=ls.reduce((t,x)=>t*x.fair,1), pd=ls.reduce((t,x)=>t*x.dec,1); return {score:pf*(pd-1), pf, pd}; });
     if(!best){ out.append(el("p","mu","Nothing at "+bk.value+" to price right now (only games and props Pinnacle prices, starting in 10+ minutes).")); return; }
-    const l=el("div"); best.legs.forEach(x=>l.append(el("div",null,(n>1?"• ":"")+pbLegText(x)+(x.prop?"":" ("+x.matchup+")")))); out.append(l);
+    const l=el("div"); best.legs.forEach(x=>l.append(el("div",null,(n>1?"• ":"")+pbLegText(x)+(x.prop?"":" ("+x.matchup+")")+pbLegWhen(x)))); out.append(l);
     out.append(el("div","ok",(n>1?"Parlay "+amer(decToAmer(best.pd))+" · ":"")+"worth about "+Math.round(best.score*100)+"% of the bonus"+(a>0?" ("+m2(a*best.score)+" on "+m2(a)+")":"")+" in cash value."));
     out.append(el("p","mu","A typical bonus bet keeps 60-70% of its face value at the best prices. Prices over +1100 are left out."));
     if(a>0){ const r=el("div","row"), go=el("button","btn","Log this bonus bet"), msg=el("div"); go.type="button";
