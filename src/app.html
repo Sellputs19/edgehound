@@ -1258,7 +1258,7 @@ async function saveChange(kind,key,label,tx,then){
   const keep=()=>{ queue=queue.filter(x=>x.id!==tx.id).concat([{id:tx.id,kind,key,label,tx,at:Date.now(),then:then||null}]); store.set("queue",queue); renderQueue(); return {queued:true}; };
   if(offlineNow) return keep();
   try{ return await runTx(tx); }
-  catch(e){ if(isOffline(e)&&canQueue()) return keep(); throw e; }
+  catch(e){ if((isOffline(e)||(e&&e.code==="partial"))&&canQueue()) return keep(); throw e; }   // partial: the script finishes it in the same row when it's sent again
 }
 async function flushQueue(){
   if(qBusy||busy||!queue.length||!canQueue()||(typeof navigator!=="undefined"&&navigator.onLine===false)) return;

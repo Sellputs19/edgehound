@@ -43,7 +43,7 @@ function edgehoundNewKey() {
   edgehoundSetup();
 }
 
-const EH_VERSION = 5;
+const EH_VERSION = 6;   // 6 (Dec 29 2026, review 5): a save that stops partway finishes on a retry, in the same row
 // Every tab EdgeHound reads or writes (from the app's code, Dec 28 2026). A request for any other tab is refused with its name, so a
 // new tab shows up as a clear error; add it here or in the EH_EXTRA_TABS Script Property.
 const EH_TABS = ['Wagers', 'Skips', 'Price_Check', 'Sharp_Scan', 'Parlay_Legs', 'Parlay_Boosts', 'Book_Limits', 'SGP_Games',
@@ -210,6 +210,20 @@ function locked_(fn) {
  *   readBack  [range, ...]: read after writing and sent back
  * {r}, {rEnd} and {f} are filled in in every range and every formula.
  */
+// Saves that stop partway (version 6, Dec 29 2026, review 5). Once a save's checks pass and every step fits, its id and its rows
+// ({r}, {rEnd}, {f}) are recorded in EH_TX_PEND before anything is written; it moves to EH_TX_DONE only after every write. A retry
+// with the same id that finds it pending skips the checks (they passed, and the first try may already have written) and writes the
+// same cells again in the same rows, so it never adds a second row. While a save is pending its rows stay reserved: another save's
+// append starts below them. A save that fails partway answers code 'partial', and the app keeps it to send again with the same id.
+const EH_PEND_HOURS = 24;
+function pendLoad_(props) {
+  let p = [];
+  try { p = JSON.parse(props.getProperty('EH_TX_PEND') || '[]'); } catch (err) { p = []; }
+  const cut = Date.now() - EH_PEND_HOURS * 3600 * 1000;
+  return (Array.isArray(p) ? p : []).filter(function (x) { return x && x.id && Number(x.at) > cut; });
+}
+function pendSave_(props, p) { props.setProperty('EH_TX_PEND', JSON.stringify(p.slice(-30))); }
+
 function tx_(ss, inp) {
   const id = typeof inp.id === 'string' ? inp.id.slice(0, 64) : '';
   const props = PropertiesService.getScriptProperties();
@@ -219,6 +233,8 @@ function tx_(ss, inp) {
     const seen = done.filter(function (d) { return d.id === id; })[0];
     if (seen) return { row: seen.row, found: seen.found, back: seen.back || [], again: true };
   }
+  let pend = pendLoad_(props);
+  const mine = id ? pend.filter(function (x) { return x.id === id; })[0] : null;
   if (inp.ensure && inp.ensure.sheet && !ss.getSheetByName(String(inp.ensure.sheet))) {
     guard_("'" + String(inp.ensure.sheet).replace(/'/g, "''") + "'!A1", ss.getRange('A1'), 'read');   // only an EdgeHound tab can be made
     const sh = ss.insertSheet(String(inp.ensure.sheet));
@@ -229,15 +245,19 @@ function tx_(ss, inp) {
     sh.setFrozenRows(1);
   }
   let r = null, rEnd = null, f = null;
-  if (inp.append) {
+  if (mine) {
+    r = mine.r == null ? null : Number(mine.r); rEnd = mine.rEnd == null ? null : Number(mine.rEnd); f = mine.f == null ? null : Number(mine.f);
+  } else if (inp.append) {
     const a = inp.append, first = Number(a.first) || 1, n = Math.max(1, Number(a.rows) || 1);
     const vals = guard_(String(a.range), ss.getRange(String(a.range)), 'read').getDisplayValues();
     let last = first - 1;
     vals.forEach(function (row, i) { if (row.some(function (c) { return String(c).trim() !== ''; })) last = first + i; });
+    const tab = tabOf_(String(a.range));
+    pend.forEach(function (x) { if (x.tab === tab && x.rEnd != null && Number(x.rEnd) > last) last = Number(x.rEnd); });   // rows a pending save holds
     r = last + 1; rEnd = r + n - 1;
     if (a.max && rEnd > Number(a.max)) return { error: a.full || 'that tab is full.', code: 'full' };
   }
-  if (inp.find) {
+  if (inp.find && !mine) {
     const fd = inp.find, first = Number(fd.first) || 1, vals = guard_(String(fd.range), ss.getRange(String(fd.range)), 'read').getDisplayValues();
     const match = Array.isArray(fd.match) ? fd.match : [];
     for (let i = 0; i < vals.length; i++) {
@@ -248,7 +268,7 @@ function tx_(ss, inp) {
     return String(t).replace(/\{rEnd\}/g, String(rEnd)).replace(/\{r\}/g, String(r)).replace(/\{f\}/g, String(f));
   };
   const needs = function (t) { return (/\{r(End)?\}/.test(t) && r == null) || (/\{f\}/.test(t) && f == null); };
-  const checks = Array.isArray(inp.checks) ? inp.checks : [];
+  const checks = mine ? [] : (Array.isArray(inp.checks) ? inp.checks : []);   // a pending save already passed them
   for (let i = 0; i < checks.length; i++) {
     const c = checks[i];
     if (needs(c.range)) return { error: 'that change has a step it can\'t place.', code: 'check' };
@@ -268,9 +288,19 @@ function tx_(ss, inp) {
     const grid = rows.map(function (x) { return x.map(function (c) { return isF && typeof c === 'string' ? fill(c) : c; }).concat(Array(wd - x.length).fill('')); });
     plan.push({ target: guard_(fill(w.range), range.offset(0, 0, grid.length, wd), isF ? 'formula' : 'write'), grid: grid, isF: isF });
   }
-  // every check passed and every step fits: now write them all
-  plan.forEach(function (p) { if (p.isF) p.target.setFormulas(p.grid); else p.target.setValues(p.grid); });
-  SpreadsheetApp.flush();
+  // every check passed and every step fits: record the save as pending, then write them all
+  if (id && !mine) {
+    pend.push({ id: id, r: r, rEnd: rEnd, f: f, tab: inp.append ? tabOf_(String(inp.append.range)) : '', at: Date.now() });
+    pendSave_(props, pend);
+  }
+  try {
+    plan.forEach(function (p) { if (p.isF) p.target.setFormulas(p.grid); else p.target.setValues(p.grid); });
+    SpreadsheetApp.flush();
+  } catch (err) {
+    if (!id) throw err;
+    return { error: 'the save stopped partway (' + String((err && err.message) || err).slice(0, 80) + '). It is kept on this phone: tap Try again ' +
+      'under Waiting to save and it finishes in the same row.', code: 'partial', row: r };
+  }
   const back = (Array.isArray(inp.readBack) ? inp.readBack : []).map(function (rg) {
     if (needs(rg)) return [];
     try { return trim_(guard_(fill(rg), ss.getRange(fill(rg)), 'read').getDisplayValues()); } catch (err) { return []; }
@@ -278,9 +308,12 @@ function tx_(ss, inp) {
   if (id) {
     done.push({ id: id, row: r, found: f, back: JSON.stringify(back).length < 1500 ? back : [] });
     while (done.length > 40 || JSON.stringify(done).length > 8000) done.shift();
-    props.setProperty('EH_TX_DONE', JSON.stringify(done));
+    try {
+      props.setProperty('EH_TX_DONE', JSON.stringify(done));
+      pendSave_(props, pendLoad_(props).filter(function (x) { return x.id !== id; }));
+    } catch (err) { /* every write is in; a retry while it still reads pending writes the same cells again, nothing more */ }
   }
-  return { row: r, found: f, back: back };
+  return { row: r, found: f, back: back, resumed: !!mine };
 }
 
 // the tab an A1 range names ('Bankroll & Cashflow'!A1:D9 or Wagers!A1); '' when it names none
