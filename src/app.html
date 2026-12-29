@@ -1483,11 +1483,12 @@ async function runLiveCheck(p,key){
   liveBusy[key]=true; delete liveRes[key]; renderPicks();
   let r=null, row=null;
   try{
-    const colA=await get("Price_Check!A1:A3000"); row=lastFilledRow(colA)+1;
-    if(row>3000){ row=null; throw {message:"the Price_Check tab is full past row 3000."}; }
+    // one step under the script's lock (Dec 29 2026, review 4): the phone and the tablet can't pick the same empty row any more
     const t=Date.now();
-    await put(`Price_Check!A${row}:F${row}`,[[azSerial(t),tag(p.sport),p.matchup,p.sel,p.book,p.price]]);
-    await putF(`Price_Check!O${row}`,[[liveFormula(a,t)]]);
+    const res=await runTx({id:txId(), append:{range:"Price_Check!A1:A3000",first:1,max:3000,full:"the Price_Check tab is full past row 3000."},
+      writes:[{range:"Price_Check!A{r}:F{r}",values:[[azSerial(t),tag(p.sport),p.matchup,p.sel,p.book,p.price]]},
+              {range:"Price_Check!O{r}",formulas:[[liveFormula(a,t)]]}]});
+    row=res.row||null; if(!row) throw {message:"the price check couldn't find a row on Price_Check."};
     let v="";
     for(let i=0;i<16;i++){ await nap(i?1500:900);
       const g=await get(`Price_Check!O${row}`); v=String(g[0]&&g[0][0]!=null?g[0][0]:"");
