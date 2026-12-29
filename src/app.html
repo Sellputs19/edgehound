@@ -3796,8 +3796,8 @@ function pbLogForm(b, lg){
   f.append(fresh,odds,stake,...payB.nodes,live,fixBox,el("p","mu full",sgp?"Books often price an "+(pbSgpX(b)?"SGPx":"SGP")+" below its legs multiplied, so check the boosted odds in the book's bet slip. Logged as one Wagers row marked "+(pbSgpX(b)?"SGPx":"SGP")+", kept apart in Stats, with each leg saved so its close and result are tracked. The boost is marked used.":"Logged as one Wagers row at the boosted odds, with each leg saved so its closing line gives this bet a CLV. The boost is marked used."),row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return; const o=num(val(odds)), st=num(val(stake));
     if(!(o&&Math.abs(o)>=100)){ msg.textContent="Enter odds like +350."; return; } if(!(st>0)){ msg.textContent="Enter a stake."; return; }
-    busy=true; save.disabled=true; msg.textContent="Saving…";
     const got=legsAsGot(); if(got.bad){ msg.textContent=got.bad; fixBox.open=true; return; }
+    busy=true; save.disabled=true; msg.textContent="Saving…";
     try{ const res=await pbSaveBet(b, got.legs, o, st, 0); pbLog=null; busy=false; pbMsg=res.queued?"Saved on this phone; it goes to Wagers when you're back online, and its legs and the used mark right after.":"Logged: "+b.book+" "+(single?pbLegText(lg.best.legs[0]):sgp?(pbSgpX(b)?"SGPx":"SGP"):lg.best.legs.length+"-leg parlay")+" at "+amer(o)+", "+m2(st)+"."+(res.legsOk?" Boost marked used.":" "+res.legsNote)+(res.recNote?" "+res.recNote:"");
       b.status=res.legsOk?"Used":b.status; renderPB(); load(); }
     catch(e){ busy=false; msg.textContent=errText(e)+partNote(); save.disabled=false; } };
