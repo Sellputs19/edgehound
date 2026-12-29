@@ -19,6 +19,7 @@ const writes=[], errs=[];
 const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range];
     if(v===undefined&&inp.range==="Wagers!A1:A5000") v=[["Date"]].concat(rows.map(r=>[r[0]]));
     const m=/^Wagers!E(\d+):L\1$/.exec(inp.range); if(v===undefined&&m){ const r=rows[+m[1]-2]; v=r?[r.slice(4,12)]:[]; }
+    const ma=/^Wagers!A(\d+):L\1$/.exec(inp.range); if(v===undefined&&ma){ const r=rows[+ma[1]-2]; v=r?[r.slice(0,12)]:[]; }
     return {payload:{values:v||[]}}; }
   writes.push({tool,range:inp.range,values:inp.values}); return {payload:{}}; }};
 const dom=new JSDOM(html,{runScripts:"dangerously",pretendToBeVisual:true,url:"https://x.test/",beforeParse(w){ w.claude={use:async()=>mcp}; w.scrollTo=()=>{};

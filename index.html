@@ -2315,7 +2315,9 @@ function payoutForm(w){
   return f;
 }
 // the row still holds this bet: matchup (E) and selection (F) as loaded
-function rowChecks(w,msg){ const rg=`Wagers!E${w.row}:L${w.row}`; return [{range:rg,col:0,is:[String(w.matchup||"").trim()],msg},{range:rg,col:1,is:[String(w.sel||"").trim()],msg}]; }
+// the row must still be the same bet: date, book, matchup, selection and line as this page read them (all read as the sheet shows them)
+function rowChecks(w,msg){ const rg=`Wagers!A${w.row}:L${w.row}`, t=v=>String(v==null?"":v).trim();
+  return [[0,w.date],[2,w.book],[4,w.matchup],[5,w.sel],[7,w.line]].map(([col,v])=>({range:rg,col,is:[t(v)],msg})); }
 async function settle(w,res,msg,row){
   if(busy) return; busy=true; [...row.children].forEach(b=>b.disabled=true); msg.textContent="Saving…";
   try{
