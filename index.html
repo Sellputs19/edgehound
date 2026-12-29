@@ -3462,6 +3462,27 @@ function pbLegsOk(b, keys, avoid, all){ return !avoid||!avoid.length||(pbExactOk
 // A flat boost left out of the plan still shows its best bet from the legs that are left (under your bar, or nothing).
 const PB_CANDS=60;
 function pbValue(b, r){ const st=pbBetFor(b,r); return st?r.ev*st:0; }
+// when to use a boost (Dec 29 2026, Kyle: "is there a way to judge when I should use a boost? ... a parlay boost on nhl that expires today but I
+// also have another one that expire on Friday"): a boost that expires before tomorrow's evening games gets first claim on today's legs. A boost
+// with time left only takes today's bet when it beats what waiting is likely to get: the median EV when bet of your past boost bets of the same
+// kind (last 45 days, 8 or more), or else your bar plus 3 points. Otherwise its card says to wait, and you can still log today's bet.
+const PB_WAIT_PTS=3, PB_WAIT_MIN_N=8, PB_WAIT_DAYS=45, PB_WAIT_EVENING_H=16;
+let pbWaitShow=new Set(), pbWaitHist=null;
+function azDayEnd(ms){ const off=AZ_OFFSET_H*3600e3; return Math.floor((ms+off)/864e5)*864e5+864e5-off; }   // next midnight in Arizona
+function pbCanWait(b, now){ return !b.expMs||b.expMs>azDayEnd(now)+PB_WAIT_EVENING_H*3600e3; }
+function pbWaitBase(b){   // {pct, n} from past boost bets of the same kind (SGP and SGPx apart from other boosts), or null
+  if(!pbWaitHist||pbWaitHist.w!==wagers){ const cut=betDateSerial(Date.now())-PB_WAIT_DAYS, g={sgp:[],other:[]};
+    (wagers||[]).forEach(w=>{ if(!(num(w.boost)>0)||w.evBet==null||!(w.day>=cut)) return; (/^SGPx?:/i.test(String(w.sel||""))?g.sgp:g.other).push(Number(w.evBet)); });
+    const med=a=>{ const v=a.slice().sort((x,y)=>x-y), n=v.length; return n?(n%2?v[(n-1)/2]:(v[n/2-1]+v[n/2])/2):null; };
+    pbWaitHist={w:wagers, sgp:{pct:med(g.sgp),n:g.sgp.length}, other:{pct:med(g.other),n:g.other.length}}; }
+  const h=pbSgp(b)?pbWaitHist.sgp:pbWaitHist.other; return h.n>=PB_WAIT_MIN_N&&h.pct!=null?h:null; }
+function pbWait(b, now){ if(!pbCanWait(b,now)) return null; const h=pbWaitBase(b), bar=pbBar(b);
+  const pct=h?Math.max(bar,h.pct):bar+PB_WAIT_PTS; return {ev:pct/100, pct, until:b.expMs||null, n:h?h.n:0}; }
+function pbWaitDay(wt){ if(!wt||!wt.until) return "a better day (this boost has no end date)";
+  const d=wt.until-Date.now(); return d<6.5*864e5?new Date(wt.until).toLocaleString("en-US",{timeZone:"America/Phoenix",weekday:"long"}):azText(wt.until,true).replace(/, \d+:\d\d [AP]M$/,""); }
+function pbWaitText(b, best){ const wt=best.wait;
+  return "Wait, better chances before "+pbWaitDay(wt)+". Today's bet is EV "+edgeTxt(best.ev*100)+"; with time left this boost should hold out for "+edgeTxt(wt.pct)+" or more ("+
+    (wt.n?"the middle EV of your last "+wt.n+" "+(pbSgp(b)?"SGP":"boost")+" bets":"your "+pbBar(b)+"% bar plus "+PB_WAIT_PTS+" points, until you've logged more boost bets")+"). Boosts that expire sooner get first pick of today's games."; }
 // the search takes a moment on a phone, so the app keeps its last answer while nothing it reads has changed (same minute)
 let pbMemo=null;
 function pbAssign(boosts, legs, now, useSkips, ws, legsBy, escRows){
@@ -3472,11 +3493,13 @@ function pbAssign(boosts, legs, now, useSkips, ws, legsBy, escRows){
 function pbAssignRun(boosts, legs, now, useSkips, ws, legsBy, escRows){ const openSets=pbOpenLegSets(ws,legsBy,escRows), out=new Map(), taken=[], flat=[];
   boosts.forEach(b=>{ const pin=pbPinned(b,legs,now);
     if(pin){ out.set(b.row,pin); if(!pbEsc(b)&&pin.ev*100>=BARS.parlayMin) taken.push(new Set(pin.legs.map(pbLegKey))); }
-    else if(pbEsc(b)) out.set(b.row,pbBest(b,legs,now,useSkips?pbSkipSet(b):null,openSets));
+    else if(pbEsc(b)){ const r=pbBest(b,legs,now,useSkips?pbSkipSet(b):null,openSets), wt=pbWait(b,now);
+      out.set(b.row,r&&wt&&r.ev*100>=pbBar(b)&&r.ev<wt.ev?Object.assign({},r,{wait:wt}):r); }   // an escalator takes no legs from others, but it can still wait
     else flat.push(b); });
-  const base=openSets.concat(taken);
+  const base=openSets.concat(taken), waits=new Map(flat.map(b=>[b.row,pbWait(b,now)]));
+  // v = what the bet is worth over waiting (EV - the wait bar, x the bet), so a boost with time left only takes legs a boost expiring today can't use better
   const opts=flat.map(b=>({b, c:pbBest(b,legs,now,useSkips?pbSkipSet(b):null,base,PB_CANDS).filter(r=>r.ev*100>=pbBar(b))
-      .map(r=>({r, keys:r.legs.map(pbLegKey), v:pbValue(b,r)})).filter(x=>x.v>0).sort((x,y)=>y.v-x.v)}))
+      .map(r=>{ const st=pbBetFor(b,r), wt=waits.get(b.row); return {r, keys:r.legs.map(pbLegKey), v:st?st*(r.ev-(wt?wt.ev:0)):0}; }).filter(x=>x.v>0).sort((x,y)=>y.v-x.v)}))
     .sort((x,y)=>((y.c[0]||{}).v||0)-((x.c[0]||{}).v||0)||x.b.row-y.b.row);
   const rest=[]; for(let i=opts.length-1, t=0;i>=0;i--){ t+=(opts[i].c[0]||{}).v||0; rest[i]=t; }
   let bestTot=-1, bestPick=null, nodes=0; const pick=[], used=new Set();
@@ -3490,7 +3513,8 @@ function pbAssignRun(boosts, legs, now, useSkips, ws, legsBy, escRows){ const op
     pick.push(null); walk(i+1,tot); pick.pop(); };
   walk(0,0); out.truncated=nodes>400000;
   const chosen=[]; opts.forEach((o,i)=>{ const x=bestPick&&bestPick[i]; if(x){ out.set(o.b.row,x.r); chosen.push(new Set(x.keys)); } });
-  opts.forEach((o,i)=>{ if(!(bestPick&&bestPick[i])) out.set(o.b.row,pbBest(o.b,legs,now,useSkips?pbSkipSet(o.b):null,base.concat(chosen))); });
+  opts.forEach((o,i)=>{ if(bestPick&&bestPick[i]) return; const r=pbBest(o.b,legs,now,useSkips?pbSkipSet(o.b):null,base.concat(chosen)), wt=waits.get(o.b.row);
+    out.set(o.b.row,r&&wt&&r.ev*100>=pbBar(o.b)?Object.assign({},r,{wait:wt}):r); });
   out.forEach((v,k)=>out.set(k,pbSorted(v)));
   return out; }
 // a leg's edge vs Pinnacle's no-vig price; a bet's legs are shown best edge first (Dec 27 2026, Kyle: "can it order them so that the leg with the
@@ -3666,11 +3690,13 @@ function pbPickList(now){
   const out=[]; if(!legs.length) return {list:out, skipped:0, open:open.length, noLines:true};
   const skipped=Object.keys(pbSkips).length;
   const plan=pbAssign(open,legs,now,true);
+  let waiting=0;
   open.forEach(b=>{ const best=plan.get(b.row); if(!best||!(best.pinned||best.ev*100>=pbBar(b))) return;   // a bet you swapped legs on stays up
+    if(best.wait&&!pbWaitShow.has(b.row)){ waiting++; return; }   // a boost with time left that should hold out for a better bet
     out.push({b, best, stake:pbBetFor(b,best)}); });
   // dollars first (Dec 27 2026): the bet worth the most expected profit on top
   out.sort((x,y)=>(y.best.ev*(y.stake||0))-(x.best.ev*(x.stake||0))||(x.b.expMs||Infinity)-(y.b.expMs||Infinity));
-  return {list:out, skipped, open:open.length};
+  return {list:out, skipped, open:open.length, waiting, waitRows:open.filter(b=>{ const x=plan.get(b.row); return x&&x.wait; }).map(b=>b.row)};
 }
 function pbPicksSection(box, only){
   const now=Date.now();
@@ -3681,11 +3707,13 @@ function pbPicksSection(box, only){
     pbPicksWant=true; if(!pbRows) pbLoad(); else boostLoadPin();
     if(only) box.append(el("p","empty",!pbRows?"Loading your boosts…":"Loading prices for your boosts…")); return; }
   const r=pbPickList(now);
-  if(!only&&!r.list.length&&!r.skipped) return;
+  if(!only&&!r.list.length&&!r.skipped&&!r.waiting) return;
   if(!only) box.append(el("h2",null,"Boost bets"));
   if(!r.list.length){
     box.append(el("p","empty",!r.open?"No open boosts. Add the ones your books give you under Boost > Your boosts.":r.noLines?"Lines for pricing your boosts aren't loaded yet. Tap Refresh prices on the Boost tab.":"None of your "+r.open+" open "+(r.open===1?"boost has":"boosts have")+" a bet worth "+BARS.parlayMin+"%+ right now. Each scan checks again."));
   } else r.list.forEach(x=>box.append(pbPickCard(x)));
+  if(r.waiting){ const n=el("div","mu"); n.append(r.waiting+(r.waiting===1?" boost has":" boosts have")+" time left and today's best bet isn't strong enough, so "+(r.waiting===1?"it waits":"they wait")+" for a better one before "+(r.waiting===1?"it expires":"they expire")+". Boost > Your boosts shows why. ");
+    const u=el("button","chip","Show "+(r.waiting===1?"it":"them")); u.type="button"; u.onclick=()=>{ r.waitRows.forEach(x=>pbWaitShow.add(x)); renderPicks(); }; n.append(u); box.append(n); }
   if(r.skipped){ const n=el("div","mu"); n.append(r.skipped+" skipped boost "+(r.skipped===1?"bet is":"bets are")+" hidden here. The boosts stay in Boost > Your boosts, and each scan still looks for a new bet for them. ");
     const u=el("button","chip","Show skipped"); u.type="button"; u.onclick=()=>{ pbSkips={}; store.set("pbSkips2",pbSkips); renderPicks(); }; n.append(u); box.append(n); }
 }
@@ -3739,11 +3767,13 @@ function pbCard(b, legs, now, planned){
   const chosen=pbLog&&pbLog.row===b.row&&pbLog.best?pbLog.best:null, best=chosen||(planned!==undefined?planned:(legs.length?pbBest(b,legs,now):null));
   if(!best&&legs.length&&pbBest(b,legs,now)) c.append(el("div","mu","Its best bets would repeat one of your open bets or the pick for another of your boosts, and nothing different fits right now. The next scan checks again."));
   else if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):pbGameWhy(b,legs)||"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
-  else { const stake=pbBetFor(b,best), good=best.ev*100>=pbBar(b);
+  else { const stake=pbBetFor(b,best), good=best.ev*100>=pbBar(b), waitNow=good&&best.wait&&!pbWaitShow.has(b.row)&&!chosen;
     c.append(pbLegList(b,best,()=>renderPB()));
     c.append(el("div",good?"ok":"mu",pbBoostNote(b,best)+pbParText(b,best)+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?pbBetWord(b)+stake+" · expected profit "+m2(best.ev*stake):"")+(best.capped?" · bet held to the $"+b.maxWin+" max extra winnings, so all of it gets the boost":"")+(good?"":" (under your "+pbBar(b)+"% bar"+(pbSgp(b)?" for SGP boosts":"")+")")));
     // SGP boosts can be logged under the bar too (Dec 28 2026, Kyle: "How do I log these if I place them?"): real SGP prices are the test data
-    if((good||pbSgp(b))&&!chosen){ const r=el("div","row"), lg=el("button",good?"btn":"btn alt",good?"Log this bet":"Log it anyway"); lg.type="button"; lg.onclick=()=>{ pbLog={row:b.row, best, stake:good?stake:null}; renderPB(); }; r.append(lg); c.append(r); }
+    if(waitNow){ c.append(el("div","wait",pbWaitText(b,best))); const r=el("div","row"), lg=el("button","btn alt","Log it today anyway"); lg.type="button";
+      lg.onclick=()=>{ pbWaitShow.add(b.row); pbLog={row:b.row, best, stake}; renderPB(); }; r.append(lg); c.append(r); }
+    else if((good||pbSgp(b))&&!chosen){ const r=el("div","row"), lg=el("button",good?"btn":"btn alt",good?"Log this bet":"Log it anyway"); lg.type="button"; lg.onclick=()=>{ pbLog={row:b.row, best, stake:good?stake:null}; renderPB(); }; r.append(lg); c.append(r); }
     if(pbLog&&pbLog.row===b.row) c.append(pbLogForm(b,pbLog)); }
   if(pbEdit===b.row){ c.append(pbAddForm(b)); return c; }
   const r2=el("div","row"), ed=el("button","btn alt","Edit"), used=el("button","btn alt","Mark used"), rm=el("button","btn alt","Remove"), msg=el("div");
