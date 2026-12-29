@@ -34,7 +34,10 @@ const sheet=Object.assign({},fx,{
  "SGP_Games!A2:F3":[["enba","Hawks @ Bulls","","Chicago Bulls","Atlanta Hawks",JSON.stringify({"ann a":"A","bob b":"H","cal c":"A"})],
    ["enfl","New York Giants @ Detroit Lions","","Detroit Lions","New York Giants",JSON.stringify({"gus g":"A","gil h":"A","qb g":"A","leo l":"H","lou m":"H","qb l":"H"})]],
  "Calc!F2:Q401":[], "Skips!A2:N1000":[], "Bonus_Bets!A2:E500":[], "App_Errors!A1:A1000":[["When"]], "Parlay_Legs!A1:A2000":[["Wagers row"]],
- "Parlay_Legs!A2:S2000":[], "Real_SGP_Prices!A1:A1000":[["ID"],["R1"],["R2"]], "Real_SGP_Legs!A1:A3000":[["ID"],["R1"]],
+ "Parlay_Legs!A2:S2000":[],
+ // one real DraftKings SGP: book +440 vs its legs multiplied +641 (ratio 0.686), 3 legs from one game = linked
+ "Real_SGP_Prices!A2:L1000":[["900","x","DraftKings","SGP","nfl","g","l","+440","30","+572","","+641"]],
+ "Real_SGP_Legs!A2:M3000":[1,2,3].map(i=>["900",i,"nfl","A","B","","Receptions","Over","4.5","p"+i,"t","e",""]), "Real_SGP_Prices!A1:A1000":[["ID"],["R1"],["R2"]], "Real_SGP_Legs!A1:A3000":[["ID"],["R1"]],
  "Parlay_Boosts!A1:A200":[["Added"],["x"],["x"],["x"]], "Parlay_Boosts!B2:B2":[["DraftKings"]], "Parlay_Boosts!B3:B3":[["DraftKings"]]});
 const writes=[], misses=new Set(), errs=[];
 const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[inp.range]; if(v===undefined&&/^Wagers!A1:A5000$/.test(inp.range)) v=[["Date"]].concat(fx["Wagers!A2:AF5000"].map(r=>[r[0]]));
@@ -66,7 +69,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     a.ok(/Same game pair from (New York Giants @ Detroit Lions|Hawks @ Bulls), the rest from other games/.test(xc.textContent),"pair named"); a.ok(/Est\. SGPx \+\d+/.test(xc.textContent)&&/smaller bet \$\d+/.test(xc.textContent),"SGPx price + bet");
     const used=L.flat().map(t=>t.replace(/^• /,"").split(" (")[0]); a.ok(!names(xl).some(n=>used.includes(n)),"SGPx shares no leg with the SGP picks"); }
   const gameCard=cards().find(c=>/Giants/.test(legsOf(c).join(" "))||/only/.test(c.textContent)&&/Detroit/.test(c.textContent));
-  a.ok(cards().every(c=>/Est\. SGP \+\d+ \(its legs multiplied; the book may show less\), boosted \+\d+ · EV \+\d+\.\d% · smaller bet \$\d+/.test(c.textContent)),"estimate and smaller bet shown");
+  a.ok(cards().every(c=>/Est\. SGP \+\d+ \(legs multiplied \+\d+, less \d+% for DraftKings's usual SGP cut on (low-link pairs|legs that move together)[^)]*\), boosted \+\d+ · EV \+\d+\.\d% · smaller bet \$\d+/.test(c.textContent)),"estimate and smaller bet shown");
   cards().forEach(c=>{ const m=c.textContent.match(/smaller bet \$(\d+)/); a.ok(+m[1]<=25,"stake at most $25: "+m[1]); });
   // NFL props only for SGP boosts; the flat parlay boost can't see them
   { const rows=w.parsePB(sheet["Parlay_Boosts!A2:Z200"]), legs=w.pbAllLegs(), flat=rows[2], sgp=rows[0];
@@ -147,6 +150,11 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     { // an SGP card under the 10% bar still has a way to log it
       const r9=w.parsePB([["x","DraftKings","1","2","2","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGP","Both"]])[0], bb=w.pbBest(r9,w.pbAllLegs(),Date.now());
       const low=Object.assign({},bb,{ev:0.05,score:0.05}), cd=w.pbCard(Object.assign(r9,{row:99}),w.pbAllLegs(),Date.now(),low); a.ok(/under your 10% bar/.test(cd.textContent)&&[...cd.querySelectorAll("button")].some(x=>x.textContent==="Log it anyway"),"Log it anyway under the bar"); }
+    { const hl=w.pbSgpHair("DraftKings","linked"), hp=w.pbSgpHair("DraftKings","pair"), hf=w.pbSgpHair("FanDuel","linked"); console.log("HAIR",JSON.stringify([hl,hp,hf]));
+      a.ok(Math.abs(hl.h-4.40/6.41)<0.005&&hl.n===1,"DraftKings linked cut learned from its real price");
+      a.ok(Math.abs(hp.h-0.90)<1e-9&&hp.n===0,"pair cut starts at 0.90"); a.ok(Math.abs(hf.h-4.40/6.41)<0.005&&hf.n===0,"other books start from all books' average");
+      a.strictEqual(w.pbSgpClass(b3.legs),"linked","3 legs from one game are linked");
+      const s3=w.pbSgpScore(r3,b3.legs); a.ok(Math.abs((s3.pd-1)-(s3.legsPd-1)*hl.h)<1e-9,"estimate = legs multiplied less the cut"); }
     const r5=w.parsePB([["x","DraftKings","30","5","5","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGP","Props"]])[0];
     a.strictEqual(w.pbBest(r5,w.pbAllLegs(),Date.now()),null,"5-leg SGP: no pick"); a.ok(/Up to 4 can be priced/.test(w.pbGameWhy(r5,w.pbAllLegs())),"5-leg SGP reason");
     const rx=w.parsePB([["x","DraftKings","30","3","5","","","25",lg(now+9*3600e3),"","Open","","","","","","","","SGPx","Both"]])[0], bx=w.pbBest(rx,w.pbAllLegs(),Date.now());

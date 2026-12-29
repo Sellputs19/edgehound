@@ -3262,8 +3262,35 @@ function pbSgpStake(ev, pay, cap){ if(!(ev*100>=PB_SGP_MIN_EV)||!(pay>1)) return
 function pbSgpPrice(b, pf, pdBook){ const bp=b.boost||0, pay=1+(pdBook-1)*(1+bp/100), ev=pf*pay-1; let capAt=null, capped=false;
   if(b.maxWin>0&&bp>0&&pdBook>1){ capAt=b.maxWin/((pdBook-1)*bp/100); const st=pbSgpStake(ev,pay,b.maxBet); capped=!!(st&&st>capAt); }
   return {score:ev, ev, pd:pdBook, pay, pf, boostPct:bp, capped, capAt, guess:true}; }
-function pbSgpScore(b, ls){ const tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null, pd=ls.reduce((t,x)=>t*x.dec,1); if(tot&&pd<tot) return null;
-  return pbSgpPrice(b, ls.reduce((t,x)=>t*pbFair(x),1)*(1-pbSgpCut(ls)), pd); }
+// the book's real SGP price (Dec 28 2026, Kyle: "the estimate is way off from actual"): books pay less than the legs multiplied, more so when
+// the legs move together. Each real price on Real_SGP_Prices (your screenshots, and every SGP you log here) gives that book's ratio of
+// winnings, (book price - 1) / (legs multiplied - 1), split into "pair" (every same-game group is 2 props) and "linked" (3+ legs from one game,
+// a game line in a same-game group, or teammates). The estimate = legs multiplied with the book's average ratio for that kind, pulled toward
+// a starting guess (pair 0.90, linked 0.70, or all books' average once there is data) until a few prices are in.
+const PB_SGP_HAIR0={pair:0.90, linked:0.70};
+let pbReal=null, pbCutsMemo=null;
+function pbAmDec(v){ const n=num(String(v==null?"":v).replace("+","")); return n!=null&&Math.abs(n)>=100?toDec(n):null; }
+function pbSgpClass(ls){ const g={}; ls.forEach(x=>{ (g[x.event||x.game]=g[x.event||x.game]||[]).push(x); });
+  return Object.values(g).some(gr=>gr.length>=3||(gr.length>=2&&(gr.some(x=>x.prop===false||["Moneyline","Spread","Total"].includes(x.market))||gr.some((x,i)=>gr.some((y,j)=>j>i&&x.team&&x.team===y.team)))))?"linked":"pair"; }
+function pbSgpCuts(){
+  const key=[pbReal,hLegs]; if(pbCutsMemo&&pbCutsMemo.k[0]===key[0]&&pbCutsMemo.k[1]===key[1]) return pbCutsMemo.v;
+  const out={all:{pair:[],linked:[]}}, legsBy={};
+  ((pbReal&&pbReal.legs)||[]).forEach(r=>{ if(!r||!r[0]) return; (legsBy[String(r[0]).trim()]=legsBy[String(r[0]).trim()]||[]).push({game:String(r[3]||"")+"@"+String(r[4]||""), market:String(r[6]||"").trim(), price:r[12]}); });
+  ((pbReal&&pbReal.prices)||[]).forEach(r=>{ if(!r||!r[0]||!r[2]) return; const id=String(r[0]).trim(), bd=pbAmDec(r[7]); if(!bd) return;
+    let sd=pbAmDec(r[11]), ls=legsBy[id]||[];
+    const hl=hLegs&&hLegs[num(id)];   // an SGP logged here: its legs and their book prices are on Parlay_Legs too
+    if(!sd&&hl&&hl.length&&hl.every(l=>l.price&&Math.abs(l.price)>=100)) sd=hl.reduce((t,l)=>t*toDec(l.price),1);
+    if(!sd&&ls.length&&ls.every(l=>pbAmDec(l.price))) sd=ls.reduce((t,l)=>t*pbAmDec(l.price),1);
+    if(!sd||!(sd>1)||!(bd>1)) return; const ratio=(bd-1)/(sd-1); if(!(ratio>0.2&&ratio<1.3)) return;
+    const cls=pbSgpClass((hl&&hl.length?hl.map(l=>({event:l.event, market:l.market})):ls.map(l=>({game:l.game, market:l.market}))));
+    const k=bookKey(r[2]); (out[k]=out[k]||{pair:[],linked:[]})[cls].push(ratio); out.all[cls].push(ratio); });
+  pbCutsMemo={k:key, v:out}; return out; }
+function pbSgpHair(book, cls){ const c=pbSgpCuts(), mine=(c[bookKey(book)]||{})[cls]||[], all=c.all[cls]||[];
+  const prior=all.length?all.reduce((t,x)=>t+x,0)/all.length:PB_SGP_HAIR0[cls];
+  return {h:(mine.reduce((t,x)=>t+x,0)+prior)/(mine.length+1), n:mine.length, cls}; }
+function pbSgpScore(b, ls){ const tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null, pd=ls.reduce((t,x)=>t*x.dec,1);
+  const hr=pbSgpHair(b.book,pbSgpClass(ls)), pdBook=1+(pd-1)*hr.h; if(tot&&pdBook<tot) return null;
+  return Object.assign(pbSgpPrice(b, ls.reduce((t,x)=>t*pbFair(x),1)*(1-pbSgpCut(ls)), pdBook), {legsPd:pd, hair:hr}); }
 // the best pair (or with K, the best K by expected profit, for the plan that shares legs out across boosts); avoid works as in pbBest: no leg
 // shared with an open bet or another boost's pick (straight and escalator bets don't block), and never the exact same bet as an open one
 // 3-4 legs from one game (Dec 28 2026, Kyle: his FanDuel SGP boost "requires at least 3 legs"): two teams means some legs share a team, so
@@ -3320,7 +3347,9 @@ function pbSgpxBest(b, legs, nowMs, skip, avoid, K){
   if(K){ list.sort((x,y)=>y.score-x.score); return list.slice(0,K); }
   return best; }
 // "Est. SGP +350 (legs multiplied), " before the boosted price; "Parlay +350, " for other parlays
-function pbParText(b, best){ return pbSgp(b)?"Est. "+(pbSgpX(b)?"SGPx ":"SGP ")+amer(decToAmer(best.pd))+(!pbSgpX(b)&&best.legs.length>2?" (its legs multiplied; a rougher estimate with "+best.legs.length+" legs from one game, and the book will likely show less), ":" (its legs multiplied; the book may show less), "):best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":""; }
+function pbHairText(b, best){ const h=best.hair; if(!h||!best.legsPd) return "its legs multiplied";
+  return "legs multiplied "+amer(decToAmer(best.legsPd))+", less "+Math.round((1-h.h)*100)+"% for "+b.book+"'s usual SGP cut on "+(h.cls==="linked"?"legs that move together":"low-link pairs")+(h.n?", from "+h.n+" real price"+(h.n===1?"":"s")+" so far (early estimate)":", a starting guess until you log real "+b.book+" prices"); }
+function pbParText(b, best){ return pbSgp(b)?"Est. "+(pbSgpX(b)?"SGPx ":"SGP ")+amer(decToAmer(best.pd))+" ("+pbHairText(b,best)+(!pbSgpX(b)&&best.legs.length>2?"; rougher with "+best.legs.length+" legs from one game":"")+"), ":best.legs.length>1?"Parlay "+amer(decToAmer(best.pd))+", ":""; }
 function pbBetWord(b){ return pbSgp(b)?" · smaller bet $":" · bet $"; }
 function pbCombos(pool, nmin, nmax, score, most, K){   // K: return the best K (by score) as a list instead of the best one
   const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
@@ -3454,8 +3483,9 @@ function pbBetFor(b, r){ return r?(pbSgp(b)?pbSgpStake:pbStake)(r.ev,r.pay,pbCap
 function pbAllLegs(){ return pbGameLegs(boostPinRows).concat(pbProps||[]); }
 async function pbLoad(force){
   if(pbBusy||!mcp||(!force&&pbRows&&Date.now()-pbAt<3*60e3)) return; pbBusy=true; pbErr=""; renderPB();
-  try{ const [rows,props,games]=await Promise.all([get(PB_TAB+"!A2:Z200"),get("Props_Lines!A2:R3000").catch(()=>[]),get("Upcoming_Games!A2:D3000").catch(()=>[])]);
-    pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbGames=pbGamesParse(games); pbAt=Date.now(); }
+  try{ const [rows,props,games,rp,rl]=await Promise.all([get(PB_TAB+"!A2:Z200"),get("Props_Lines!A2:R3000").catch(()=>[]),get("Upcoming_Games!A2:D3000").catch(()=>[]),
+      get("Real_SGP_Prices!A2:L1000").catch(()=>null),get("Real_SGP_Legs!A2:M3000").catch(()=>null)]);
+    pbRows=parsePB(rows); pbProps=pbPropLegs(props); pbGames=pbGamesParse(games); if(rp) pbReal={prices:rp, legs:rl||[]}; pbAt=Date.now(); }
   catch(e){ pbErr=errText(e); }
   pbBusy=false; if(pbErr){ renderPB(); pbPicksRefresh(); return; }
   Promise.all([boostLoadPin(true),pbTeamsLoad(),hedgeLegsLoad()]).then(()=>{ renderPB(); pbPicksRefresh(); });   // open bets' legs too, so suggestions don't repeat them
@@ -3732,7 +3762,8 @@ async function pbSaveBet(b, legs, odds, stake, bonus){
 async function pbSgpRecord(b, legs, odds, wrow, matchup){
   try{ const bp=pbBoostAt(b,legs.length)||0, dec=toDec(num(odds)), bookDec=1+(dec-1)/(1+bp/100), seen=new Date().toLocaleString("sv-SE",{timeZone:"America/Phoenix"}).slice(0,16);
     const id=String(wrow), sx=pbSgpX(b);
-    const row=[id, seen, b.book, sx?"SGPx":"SGP", String(legs[0].sport||"nba").toLowerCase(), matchup, legs.map(x=>x.prop?x.sel:pbLegText(x).replace(/ [+-]\d+$/,"")).join(", "), amer(decToAmer(bookDec)), bp, amer(odds), b.maxBet||"", "", "", "", "", "", "", "", "", "",
+    const singles=legs.every(x=>x.dec>1)?legs.reduce((t,x)=>t*x.dec,1):null;   // the book's leg prices when you logged it: book price vs this = its SGP cut
+    const row=[id, seen, b.book, sx?"SGPx":"SGP", String(legs[0].sport||"nba").toLowerCase(), matchup, legs.map(x=>x.prop?x.sel:pbLegText(x).replace(/ [+-]\d+$/,"")).join(", "), amer(decToAmer(bookDec)), bp, amer(odds), b.maxBet||"", singles?amer(decToAmer(singles)):"", "", "", "", "", "", "", "", "",
       "Logged from an EdgeHound SGP boost; ID = its Wagers row; book price worked out from the boosted odds"];
     await runTx({append:{range:"Real_SGP_Prices!A1:A1000",first:1,max:1000,full:"Real_SGP_Prices is full."},writes:[{range:"Real_SGP_Prices!A{r}:U{r}",values:[row]}]});
     const lr=legs.map((x,i)=>{ const [aw,hm]=String(x.matchup||"").split(" @ "); return [id, i+1, String(x.sport||"nba").toLowerCase(), aw||"", hm||"", x.startMs?new Date(x.startMs).toISOString().slice(0,19)+"Z":"", x.market, x.prop?x.side:String(x.side||"").toLowerCase(), x.line, x.prop?x.player:"", x.prop?x.sel:pbLegText(x), String(x.event||"")]; });
