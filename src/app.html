@@ -1710,7 +1710,7 @@ const val=l=>l.querySelector("input").value.trim();
 // own name: History "Fix payout" uses oddsFromPayout(stake, payout, cash); one name for both broke Fix payout
 function payoutBoxOdds(pay, kind, stake, bonus){ if(!(pay>0)||!(stake>0)) return null; const b=bonus>0&&bonus<=stake?bonus:0;
   const profit=kind==="win"?pay:pay-(stake-b); if(!(profit>0)) return null;
-  const c=Math.round(profit*100), a=c>=stake*100?c/stake:-stake*10000/c;   // in cents: $262.45 on $10 is +2624.5, and pays $262.45
+  const c=Math.round(profit*100), a=c>=stake*100?c/stake:-stake*10000/c;   // in cents: a $262.45 total payout on $10 is +2524.5, which pays exactly $252.45
   return {odds:Math.round(a*10000)/10000, profit:c/100}; }
 // a payout box beside an odds box: typing the payout fills the odds (and anything that listens to the odds box); typing odds by hand clears it
 function payoutBox(oi, si, bi, onUse){

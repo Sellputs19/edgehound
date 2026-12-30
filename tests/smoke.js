@@ -30,7 +30,7 @@ const mcp={callTool:async(srv,tool,inp)=>{ if(tool==="get_values"){ let v=sheet[
     if(v===undefined&&!/Bankroll|Circa|Settings|Bonus/.test(inp.range)) misses.add(inp.range); return {payload:{values:v||[]}}; }
   writes.push({tool,range:inp.range,values:inp.values||inp.formulas}); return {payload:{}}; }};
 const misses=new Set(), errs=[];
-const dom=new JSDOM(html,{runScripts:"dangerously",pretendToBeVisual:true,url:"https://x.test/",beforeParse(w){ w.claude={use:async()=>mcp};
+const dom=new JSDOM(html,{runScripts:"dangerously",pretendToBeVisual:true,url:"https://x.test/",beforeParse(w){ w.scrollTo=()=>{}; w.claude={use:async()=>mcp};
   w.addEventListener("error",e=>errs.push(String(e.error&&e.error.stack||e.message))); w.console.error=(...x)=>errs.push(x.join(" ")); }});
 const w=dom.window, d=w.document, $=s=>d.querySelector(s), sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const click=e=>e.dispatchEvent(new w.MouseEvent("click",{bubbles:true}));
@@ -143,7 +143,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     click([...pc.querySelectorAll("button")].find(b=>/Log this bet/.test(b.textContent))); await sleep(50); }
   const f=[...$("#pbview").querySelectorAll(".card")].find(c=>/30% parlay boost/.test(c.textContent)).querySelector("form");
   { // the odds he got reprice EV and the bet (Dec 24 2026)
-    const [oi,si]=[...f.querySelectorAll("input")], o0=oi.value, s0=si.value, liveTxt=()=>[...f.querySelectorAll("p")].map(p=>p.textContent).find(t=>/^At [+-]\d+: EV/.test(t))||"";
+    const [oi,si]=[...f.querySelectorAll("input")], o0=oi.value, s0=si.value, liveTxt=()=>[...f.querySelectorAll("p")].map(p=>p.textContent).find(t=>/^At [+-]\d+(\.\d+)?: EV/.test(t))||"";
     console.log("BOOST LOG FORM:",o0,s0,"|",liveTxt());
     await sleep(100); a.ok(/Prices checked just now|EV now/.test(f.textContent),"log form rechecks today's prices");
     a.ok(/^At \+\d+: EV \+\d+\.\d% · bet \$\d+\.$/.test(liveTxt()),"live EV at the suggested odds");
@@ -154,9 +154,9 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
     { // payout instead of odds (Dec 25 2026): Caesars showed only "Pays $211.96 -> $262.45" on $10
       const pin=f.querySelectorAll("input")[2], ps=f.querySelector("select"); type(si,"10"); type(pin,"262.45"); await sleep(10);
       console.log("PAYOUT:",oi.value,si.value,"|",liveTxt());
-      a.ok(oi.value==="2525"&&si.value==="10","total payout 262.45 on 10 -> +2525, stake kept"); a.ok(/^At \+2525: EV/.test(liveTxt()),"EV at the payout's odds");
-      a.ok(/That's \+2525 odds: \$252\.45 profit on \$10\./.test(f.textContent),"payout note");
-      ps.value="win"; ps.dispatchEvent(new w.Event("change")); await sleep(5); a.ok(oi.value==="2625","to win 262.45 -> +2625");
+      a.ok(oi.value==="2524.5"&&si.value==="10","total payout 262.45 on 10 -> +2524.5 (exact: pays $252.45), stake kept"); a.ok(/^At \+2524\.5: EV/.test(liveTxt()),"EV at the payout's odds");
+      a.ok(/That's \+2524\.5 odds: \$252\.45 profit on \$10\. A win settles at exactly that\./.test(f.textContent),"payout note");
+      ps.value="win"; ps.dispatchEvent(new w.Event("change")); await sleep(5); a.ok(oi.value==="2624.5","to win 262.45 -> +2624.5");
       type(pin,"5"); a.ok(oi.value==="-200","to win 5 on 10 -> -200");
       type(si,"20"); a.ok(oi.value==="-400","stake change re-figures the odds");
       ps.value="total"; ps.dispatchEvent(new w.Event("change")); a.ok(/not more than the stake/.test(f.textContent),"payout under stake");
