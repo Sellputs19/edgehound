@@ -2871,7 +2871,7 @@ function renderCharts(){
   { const c=chCard(box,"Where your edge is",null);
     c.append(chChips(CH_GROUPS,chGroup,k=>{ chGroup=k; store.set("chGroup",k); renderCharts(); }));
     c.append(chChips([["clv","Avg CLV"],["pl","Profit"]],chMetric,k=>{ chMetric=k; store.set("chMetric",k); renderCharts(); }));
-    c.append(el("p","sub",chMetric==="clv"?"Average CLV, weighted by stake, on settled bets with a closing line, leaving out theScore. CLV settles fast, so it shows edge long before profit does. Faded rows have fewer than "+CH_FEW+" such bets.":"Settled profit, with ROI on what you staked, leaving out Hard Rock and theScore. Profit takes hundreds of bets to mean much, so read it next to Avg CLV."));
+    c.append(el("p","sub",chMetric==="clv"?"Average CLV, weighted by stake, on settled bets with a closing line, leaving out theScore. CLV settles fast, so it shows edge long before profit does. Faded rows have fewer than "+CH_FEW+" such bets.":"Settled profit, with ROI on what you staked, leaving out theScore. Profit takes hundreds of bets to mean much, so read it next to Avg CLV."));
     const rows=chBreak(wagers,from,chGroup);
     if(!rows.length) c.append(el("p","mu","No settled bets"+sinceTxt+" yet."));
     else { const vals=rows.map(r=>chMetric==="clv"?r.clv:r.pl).filter(v=>v!=null), mx=Math.max(...vals.map(Math.abs),chMetric==="clv"?1:10);
