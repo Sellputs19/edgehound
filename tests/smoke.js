@@ -4,7 +4,9 @@ const html=fs.readFileSync(process.argv[2],"utf8");
 const fx=JSON.parse(fs.readFileSync(__dirname+"/fixture.json","utf8"));
 const now=Date.now(), iso=ms=>new Date(ms).toISOString().slice(0,19)+"Z", lg=ms=>new Date(ms).toISOString().slice(0,16).replace("T"," ");
 const t0=now-50*60e3, last=now-20*60e3, st=now+5*3600e3;
-const pick=(ev,sport,mkt,sel,book,price,edge,line,side,b2,p2,e2)=>[lg(t0),sport,"2026-12-24","A"+ev+" @ B"+ev,mkt,sel,book,price,0.5,edge,0.5,"","","","",ev,iso(st+(+ev.slice(1))*60e3),line,side,"FALSE",b2||"",p2==null?"":p2,e2==null?"":e2,"FALSE"];
+// fair = the no-vig chance that gives the pick's edge at its price (Dec 30 2026: the card now works its bet out from the fair price, like the log form)
+const fairOf=(price,edge)=>Math.round((1+edge/100)/(price>0?1+price/100:1+100/Math.abs(price))*1e6)/1e6;
+const pick=(ev,sport,mkt,sel,book,price,edge,line,side,b2,p2,e2)=>[lg(t0),sport,"2026-12-24","A"+ev+" @ B"+ev,mkt,sel,book,price,fairOf(price,edge),edge,0.5,"","","","",ev,iso(st+(+ev.slice(1))*60e3),line,side,"FALSE",b2||"",p2==null?"":p2,e2==null?"":e2,"FALSE"];
 const sheet=Object.assign({},fx,{
  "Sharp_Scan!A2:X250":[
   pick("e1","ncaab","Moneyline","T1 home","BetRivers",120,2.5,"","home"),
@@ -123,6 +125,15 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   // limit caps Bally pick? pick5 Bally spread -108 edge 2.8 ; limit is NCAAB Bally win 14.5 -> stake cap floor(14.5/0.926)=15
   const c5=[...d.querySelectorAll("#picks .card")].find(c=>/T5 home/.test(c.textContent)); console.log("C5:",c5.textContent.slice(0,260));
   a.ok(/Bet \$15(?!\d)/.test(c5.textContent),"limit cap");
+  // the card's bet is the one the log form starts with (Dec 30 2026, Kyle: card $55, form $60)
+  { const pc=[...d.querySelectorAll("#picks .card:not(.pbpick)")].filter(c=>!c.classList.contains("placed")&&/Bet \$\d+/.test(c.textContent)), fails=[];
+    for(const c of pc.slice(0,4)){ const cs=(c.textContent.match(/Bet \$(\d+)/)||[])[1], ce=(c.textContent.match(/Edge ([+-]\d+\.\d)%/)||[])[1];
+      const bt=[...c.querySelectorAll("button")].find(x=>/^(I placed it|Log another)$/.test(x.textContent)); if(!bt) continue; click(bt); await sleep(60);
+      const card=[...d.querySelectorAll("#picks .card")].find(x=>x.querySelector("form.log")); const f=card&&card.querySelector("form.log");
+      const fs=f?[...f.querySelectorAll("input")][1].value:null, fe=card?(card.textContent.match(/: ([+-]\d+\.\d)% edge/)||[])[1]:null;
+      console.log("CARD vs FORM:",cs,fs,"| edge",ce,fe); if(fs!==cs||(fe&&fe!==ce)) fails.push(cs+"/"+fs+" "+ce+"/"+fe);
+      const cx=f&&[...f.querySelectorAll("button")].find(x=>x.textContent==="Cancel"); if(cx) click(cx); await sleep(30); }
+    a.deepStrictEqual(fails,[],"card bet and edge match the form's recheck"); }
   // stats money limits + timing
   click($("#t-stats")); await sleep(300);
   click($("#st-sec-money")); await sleep(200);

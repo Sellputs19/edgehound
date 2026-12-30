@@ -1461,7 +1461,10 @@ function stakeNote(w){
 }
 function pickCard(p){
   const c=el("div","card"+(p.placed||p.placed2?" placed":"")+(isFocus(p)?" focus":"")), key=pickKey(p);
-  const v2=via2(p), sp=v2?p.price2:p.price, se=v2?p.edge2:p.edge, sb=v2?p.book2:p.book;   // shown at the 2nd book when the best is at a hidden book
+  const v2=via2(p), sp=v2?p.price2:p.price, sb=v2?p.book2:p.book;   // shown at the 2nd book when the best is at a hidden book
+  // edge, bet and bet-down-to worked out the way the log form's recheck does (Dec 30 2026, Kyle: the card said Bet $55 and the form $60; he bets
+  // from the card): the fair price (a Check price answer if there is one, else the scan's) against the shown price, on today's bankroll
+  const pf=pickFair(p,key), se=pf&&sp!=null&&Math.abs(sp)>=100?(pf.fair*toDec(sp)-1)*100:(v2?p.edge2:p.edge);
   const top=el("div","top"), l=el("span"); l.append(el("span","tag",tag(p.sport)+" · "+p.market));
   if(p.loggedMs&&p.loggedMs>seenBefore) l.append(el("span","new","New"));
   top.append(l, el("span",null,azText(p.startMs,true)));
@@ -1474,7 +1477,7 @@ function pickCard(p){
   if(sw&&lc&&sw.stake>lc.cap){ sw.limited=lc; sw.stake=lc.cap; }
   if(sw){ const sv=el("button","why"); sv.type="button"; sv.setAttribute("aria-expanded",String(!!stakeOpen[key])); sv.setAttribute("aria-label","Bet $"+sw.stake+". Show how this stake is worked out");
     sv.append("Bet ",el("b",null,"$"+sw.stake)); sv.onclick=()=>{ stakeOpen[key]=!stakeOpen[key]; renderPicks(); }; pr.append(sv); }
-  const w=walkAway(p.fair); if(w!=null) pr.append(el("span",null,"Bet down to "+amer(w)));
+  const w=walkAway(pf?pf.fair:p.fair); if(w!=null) pr.append(el("span",null,"Bet down to "+amer(w)));
   if(v2) pr.append(el("span",null,"Best was "+p.book+" "+amer(p.price)+(pickHidden(p)?" (hidden)":" (under its "+barNeed(p)+"% bar)")));
   else if(p.book2&&p.price2!=null) pr.append(el("span",null,"2nd: "+p.book2+" "+amer(p.price2)));
   c.append(pr);
