@@ -1711,12 +1711,14 @@ function inp(lbl,v,mode,signed){const l=el("label",null,lbl), i=el("input"); i.v
 const val=l=>l.querySelector("input").value.trim();
 // some books show only what a bet pays, not the odds (Dec 25 2026, Kyle: "enter the total payout and the app will recalculate the odds"):
 // profit = total payout - the cash you put up (a bonus-bet part isn't paid back), or the To win figure as is; American odds = profit/stake x 100
-// when profit is at least the stake, else -100 x stake/profit
+// when profit is at least the stake, else -100 x stake/profit. Kept to 4 decimals (Dec 30 2026, Kyle: "can that be used as the actual payout or
+// win amount when the bet is settled", mainly boosts): Wagers' Profit formula and every settle (the app's and the scan's) work from the odds, so
+// exact odds make a win pay exactly the amount you typed (before, whole-number odds could be a few cents off, like +162 for $16.23 on $10).
 // own name: History "Fix payout" uses oddsFromPayout(stake, payout, cash); one name for both broke Fix payout
 function payoutBoxOdds(pay, kind, stake, bonus){ if(!(pay>0)||!(stake>0)) return null; const b=bonus>0&&bonus<=stake?bonus:0;
   const profit=kind==="win"?pay:pay-(stake-b); if(!(profit>0)) return null;
-  const c=Math.round(profit*100), a=c>=stake*100?Math.round(c/stake):-Math.round(stake*10000/c);   // in cents, so $262.45 on $10 is +2525, not +2524
-  return {odds:Math.abs(a)>=100?a:(a>0?100:-100), profit:c/100}; }
+  const c=Math.round(profit*100), a=c>=stake*100?c/stake:-stake*10000/c;   // in cents: $262.45 on $10 is +2624.5, and pays $262.45
+  return {odds:Math.round(a*10000)/10000, profit:c/100}; }
 // a payout box beside an odds box: typing the payout fills the odds (and anything that listens to the odds box); typing odds by hand clears it
 function payoutBox(oi, si, bi, onUse){
   const pl=el("label",null,"Or the payout it shows ($)"), pi=el("input"); pi.inputMode="decimal"; pi.placeholder="like 262.45"; pl.append(pi);
@@ -1726,7 +1728,7 @@ function payoutBox(oi, si, bi, onUse){
     const st=num(si.value), b=bi?num(bi.value)||0:0, r=payoutBoxOdds(p,ks.value,st,b);
     if(!r){ note.className="err full"; note.textContent=!(st>0)?"Enter your stake too, so the payout can be turned into odds.":ks.value==="total"?"That's not more than the "+(b>0?"cash part of your stake ("+m2(st-b)+")":"stake")+". If it's only the winnings, pick To win.":"Enter the winnings."; return; }
     if(onUse) onUse(); mine=true; oi.value=String(r.odds); oi.dispatchEvent(new Event("input",{bubbles:true})); mine=false;
-    note.textContent="That's "+amer(r.odds)+" odds: "+m2(r.profit)+" profit on "+m2(st)+(b>0?" ("+m2(b)+" of it a bonus bet, which isn't paid back)":"")+"."; };
+    note.textContent="That's "+amer(r.odds)+" odds: "+m2(r.profit)+" profit on "+m2(st)+(b>0?" ("+m2(b)+" of it a bonus bet, which isn't paid back)":"")+". A win settles at exactly that."; };
   pi.addEventListener("input",go); ks.addEventListener("change",go); si.addEventListener("input",go); if(bi) bi.addEventListener("input",go);
   oi.addEventListener("input",()=>{ if(!mine&&pi.value){ pi.value=""; note.textContent=""; } });
   return {nodes:[pl,kl,note], clear:()=>{ pi.value=""; ks.value="total"; note.textContent=""; }};

@@ -185,9 +185,16 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   { // logging an SGPx: "SGPx: " selection, Real_SGP row type SGPx with each leg's own game
     const bx=w.parsePB(sheet["Parlay_Boosts!A2:Z200"])[3], r=w.pbSgpxBest(bx,w.pbAllLegs(),Date.now()); a.ok(r&&r.legs.length===3,"SGPx best");
     const n2=writes.length, xc=xcard(); click([...xc.querySelectorAll("button")].find(b=>b.textContent==="Log this bet")); await sleep(300);
-    const xf=xcard().querySelector("form.log"); xf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(800);
+    const xf=xcard().querySelector("form.log");
+    // a typed total payout sets exact odds, so a win settles at that amount (Dec 30 2026): $73.37 back on $10 = $63.37 profit = +633.7
+    { const [xo,xs,xp]=[...xf.querySelectorAll("input")]; type(xs,"10"); type(xp,"73.37"); await sleep(10); console.log("PAYOUT ODDS:",xo.value);
+      a.strictEqual(xo.value,"633.7","exact odds from the payout"); a.strictEqual(Math.round(w.payout(Number(xo.value),10)*100)/100,63.37,"win pays the typed amount");
+      const r=w.payoutBoxOdds(16.23,"win",10,0); a.ok(r.odds===162.3&&Math.round(w.payout(r.odds,10)*100)/100===16.23,"to win $16.23 on $10 stays $16.23");
+      const n=w.payoutBoxOdds(17.4,"total",10,0); a.ok(Math.round(w.payout(n.odds,10)*100)/100===7.4&&n.odds<-100,"minus odds exact too"); }
+    xf.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(800);
     const wx=writes.slice(n2).find(x=>/^Wagers!A\d+:L\d+$/.test(x.range)), rx=writes.slice(n2).find(x=>/^Real_SGP_Prices!/.test(x.range)), lx=writes.slice(n2).find(x=>/^Real_SGP_Legs!/.test(x.range));
     console.log("SGPX BET:",JSON.stringify(wx.values[0]),JSON.stringify(rx&&rx.values[0].slice(0,8)),JSON.stringify(lx&&lx.values));
+    a.strictEqual(Number(wx.values[0][8]),633.7,"Wagers gets the exact odds"); a.strictEqual(Number(wx.values[0][9]),10,"stake 10");
     a.ok(/^SGPx: /.test(wx.values[0][5])&&/% SGPx boost\)/.test(wx.values[0][5])&&/ \+ /.test(wx.values[0][4]),"SGPx row");
     a.ok(rx&&rx.values[0][3]==="SGPx"&&lx&&lx.values.length===3&&new Set(lx.values.map(v=>v[11])).size===2,"Real_SGP SGPx rows"); }
   // Stats > Boosts shows SGP apart
