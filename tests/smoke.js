@@ -16,7 +16,7 @@ const sheet=Object.assign({},fx,{
   pick("e5","ncaab","Spread","T5 home -2.5","Bally Bet",-108,2.8,"-2.5","home")],
  "Edge_Life!A2:J3000":[["e1|Moneyline||home","ncaab","A1 @ B1","T1 home",lg(t0),lg(last),2,2,"Present","",120,120,iso(st)],
                        ["e5|Spread|-2.5|home","ncaab","A5 @ B5","T5",lg(t0),lg(t0),2,1,"Gone",lg(last),-108,-108,iso(st)]],
- "Book_Limits!A2:I1000":[[46356,"Bally Bet","NCAAB","Moneyline",145,50,10,14.5,"first day limited"]],
+ "Book_Limits!A2:I1000":[[46356,"Bally Bet","NCAAB","",145,50,10,14.5,"first day limited"]],
  "Parlay_Boosts!A2:Z200":[["2026-12-24 08:00","FanDuel","30","2","","","","25",lg(now+36*3600e3),"","Open","","","","","","","","Parlay","Both"],
    ["2026-12-24 09:00","FanDuel","25","1","1","","","",lg(now+80*3600e3),"NFL","Open","","","","","","","","Single","Game lines","g2","G2 @ H2"]],
  "Upcoming_Games!A2:D3000":[["ncaaf",iso(now+50*3600e3),"Iowa @ Notre Dame","u1"],["nfl",iso(now+60*3600e3),"Bears @ Lions","u2"]],

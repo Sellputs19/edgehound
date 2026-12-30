@@ -325,7 +325,7 @@ const TG_SOCCER = ["epl","mls","laliga","bundes","seriea","ligue1","ucl","uel","
 // scan.py alert_max_price: soccer moneylines (3-way) alert up to +300 since Dec 20; everything else up to +200
 function tgMax(p){ return TG_SOCCER.includes(String(p.sport).toLowerCase())&&p.market==="Moneyline"?300:200; }
 const RULES = {
-  tg: {name:"My Telegram alerts", get note(){ return "what your phone gets now: -175 to +200 (soccer moneylines to +300), games within 36 hours of the scan, edge "+BARS.base+"%+ ("+BARS.st+"% spreads and totals, "+BARS.sportMin+"% "+BARS.sports.map(x=>tag(x)).join("/")+", "+BARS.bookMin+"% at "+BARS.books.map(bookName).join(" and ")+"; under its bar a pick shows at its 2nd book when that book clears its own), no theScore or Hard Rock"; },
+  tg: {name:"My Telegram alerts", get note(){ return "what your phone gets now: -175 to +200 (soccer moneylines to +300), games within 36 hours of the scan, edge "+BARS.base+"%+ ("+BARS.st+"% spreads and totals, "+BARS.sportMin+"% "+BARS.sports.map(x=>tag(x)).join("/")+", "+BARS.bookMin+"% at "+BARS.books.map(bookName).join(" and ")+"; under its bar a pick shows at its 2nd book when that book clears its own), no theScore, and Hard Rock only where its cap lets you bet $"+HR_MIN_STAKE+"+ (a bigger bet is split with the 2nd book)"; },
     test:p=>p.price>=-175&&p.price<=tgMax(p)&&barOk(p)&&!(TG_OFF[p.book]&&p.loggedMs!=null&&p.loggedMs>=TG_OFF[p.book])&&!((TG_NO_SPORT[p.book]||[]).includes(String(p.sport).toLowerCase()))&&!(p.loggedMs&&p.startMs&&p.startMs-p.loggedMs>36*3600e3)},
   A: {name:"Rule A", note:"-175 to +150", test:p=>p.price>=-175&&p.price<=150},
   B: {name:"Rule B", note:"-175 to +200", test:p=>p.price>=-175&&p.price<=200},
@@ -454,13 +454,15 @@ function parseCirca(values){ // Circa_Check!A2:J rows (the app reads the newest 
 // Picks tab only: books Kyle no longer bets (Dec 22: "Can they be hidden on the app but still tracked"). theScore alerts are off from
 // Sun 12/20 6 PM Arizona; Hard Rock is out of the scan (INCLUDE_HARD_ROCK = False). The scan still logs their picks to Sharp_Scan,
 // so Stats, the Edge tab and the timing map keep counting them for a later look at adding theScore back.
-const PICKS_HIDE = [/^thescore/i, /^hard ?rock/i];
-function pickHidden(p){ const b=String(p.book||"").trim(); return PICKS_HIDE.some(r=>r.test(b)); }
+const PICKS_HIDE = [/^thescore/i];
+// Hard Rock is back (Dec 30 2026, Kyle: "Turn Hard Rock back on"): its picks show only for a sport and market with its own cap row on
+// Book_Limits, not marked off, whose max stake at the pick's price is HR_MIN_STAKE or more (scan.py hard_rock_ok); otherwise the 2nd book
+function pickHidden(p){ const b=String(p.book||"").trim(); return PICKS_HIDE.some(r=>r.test(b))||(bookKey(b)==="hardrock"&&!hrOk(p)); }
 // When the best price is at a hidden book but the pick's 2nd book (Sharp_Scan U:W) still beats Pinnacle by 1.5%+, the pick shows at
 // the 2nd book instead, the same as the phone alert (scan.py ALERT_SECOND_BOOK; Dec 22, Kyle: "Use the 2nd book").
 // With "My Telegram alerts" picked, a pick under its alert bar shows at the 2nd book too when that book clears its own bar (scan.py does the same).
 let EH_RULE="tg"; function setEhRule(r){ EH_RULE=r||"tg"; }   // the Picks tab's rule, set by the second script block (it keeps rule)
-function via2(p, r){ r=r||EH_RULE; if(!p.book2||pickHidden({book:p.book2})||p.price2==null||p.edge2==null) return false;
+function via2(p, r){ r=r||EH_RULE; if(!p.book2||pickHidden(at2(p))||p.price2==null||p.edge2==null) return false;
   if(r==="tg") return (pickHidden(p)||!barOk(p))&&barOk(at2(p));
   return pickHidden(p)&&p.edge2>=1.5; }
 function at2(p){ return Object.assign({},p,{book:p.book2,price:p.price2,edge:p.edge2}); }
@@ -1050,17 +1052,27 @@ function agoText(ms, nowMs){ const m=Math.floor((nowMs-ms)/60000); if(m<1) retur
 // the suggested stake, step by step (same numbers as suggestedStake)
 // ---- book limits (Dec 24 2026): the newest Book_Limits row for a book (and sport, or All) caps the suggested bet, like the phone alert
 // (scan.py limit_stake): what wins at most that row's Implied Max Win at this price, or its Max Stake Shown when it has no max win.
-let limits={};   // bookKey|SPORT -> {win, stake, odds, date, note, row}
+let limits={};   // bookKey|SPORT|Market (or bookKey|SPORT for any market) -> {win, stake, odds, date, note, row, market, off}
+// by market too (Dec 30 2026, Hard Rock caps each market differently), the same as scan.py limit_rec: the row for the sport and market,
+// else the sport's any-market row, else All. A row whose note starts with "off" turns that market off at that book.
+const LIM_MARKETS=["Any","Moneyline","Spread","Total"], HR_MIN_STAKE=30;
+function limMkt(m){ m=String(m||"").trim(); return m&&!/^any$/i.test(m)?m.charAt(0).toUpperCase()+m.slice(1).toLowerCase():""; }
 function parseLimits(values){
   const out={}; (values||[]).forEach((r,i)=>{ if(!r||!String(r[1]||"").trim()) return;
-    const key=bookKey(r[1])+"|"+(String(r[2]||"").trim().toUpperCase()||"ALL"), lifted=/lifted|no limit|removed/i.test(String(r[8]||""));
-    out[key]={win:lifted?null:num(r[7]), stake:lifted?null:num(r[6]), odds:num(r[4]), date:r[0], note:String(r[8]||""), row:i+2, book:String(r[1]).trim(), sport:String(r[2]||"").trim()||"All", lifted}; });
+    const mk=limMkt(r[3]), key=bookKey(r[1])+"|"+(String(r[2]||"").trim().toUpperCase()||"ALL")+(mk?"|"+mk:""), note=String(r[8]||""), lifted=/lifted|no limit|removed/i.test(note);
+    out[key]={win:lifted?null:num(r[7]), stake:lifted?null:num(r[6]), odds:num(r[4]), date:r[0], note, row:i+2, book:String(r[1]).trim(), sport:String(r[2]||"").trim()||"All", market:mk||"Any", lifted, off:/^\s*off\b|don.t bet|do not bet/i.test(note)}; });
   return out;
 }
-function limitFor(book, sport){ const k=bookKey(book), t=tag(sport).toUpperCase(); return limits[k+"|"+t]||limits[k+"|ALL"]||null; }
-function limitCap(book, sport, price){ const l=limitFor(book,sport); if(!l||l.lifted||price==null) return null; const b=toDec(price)-1;
+function limitFor(book, sport, market, exact){ const k=bookKey(book), t=tag(sport).toUpperCase(), m=limMkt(market);
+  if(exact) return m?limits[k+"|"+t+"|"+m]||null:null; return (m&&limits[k+"|"+t+"|"+m])||limits[k+"|"+t]||limits[k+"|ALL"]||null; }
+function limitCap(book, sport, price, market){ const l=limitFor(book,sport,market); if(!l||l.lifted||price==null) return null; const b=toDec(price)-1;
   const c=l.win>0?l.win/b:l.stake>0?l.stake:null; return c!=null&&c>0?{cap:Math.max(1,Math.floor(c)),lim:l}:null; }
-function capStake(stake, book, sport, price){ const c=limitCap(book,sport,price); return stake!=null&&c&&stake>c.cap?c.cap:stake; }
+function capStake(stake, book, sport, price, market){ const c=limitCap(book,sport,price,market); return stake!=null&&c&&stake>c.cap?c.cap:stake; }
+// Hard Rock: worth betting here only with its own cap row for this sport and market, not off, and a max stake of HR_MIN_STAKE or more
+function hrMax(p){ const l=limitFor(p.book,p.sport,p.market,true); if(!l||l.off||l.lifted||p.price==null) return null; const b=toDec(p.price)-1;
+  return l.win>0&&b>0?l.win/b:l.stake>0?l.stake:null; }
+function hrOk(p){ const m=hrMax(p); return m!=null&&m>=HR_MIN_STAKE; }
+function hrWhy(p){ const l=limitFor(p.book,p.sport,p.market,true), m=hrMax(p); return !l?"Hard Rock has no cap saved for this market":l.off?"Hard Rock is off for this market":m!=null?"Hard Rock's max here is $"+Math.floor(m):"Hard Rock is off here"; }
 function stakeWhy(price, edgePct, bank, cap){
   const stake=suggestedStake(price,edgePct,bank,cap); if(stake==null) return null;
   const b=toDec(price)-1, raw=bank*0.5*edgePct/100/b;
@@ -1397,12 +1409,12 @@ function renderRules(){
   if(pbPicksOnly){ b.append(el("div","rulenote","Your open boosts with a bet worth "+BARS.parlayMin+"%+ in expected value, the same ones your phone alerts. Skip hides that bet here only; the boost stays in Boost > Your boosts, and the next best bet for it shows instead.")); return; }
   b.append(el("div","rulenote",RULES[rule].note.charAt(0).toUpperCase()+RULES[rule].note.slice(1)+(rule==="tg"?", plus boost bets worth "+BARS.parlayMin+"%+":"")+". Only games that haven't started."+(bankroll?" Bet = half Kelly on your $"+Math.round(bankroll).toLocaleString("en-US")+" bankroll, max $"+maxBet+".":"")));
   const nowMs=Date.now(), hid=picks.filter(p=>p.startMs&&p.startMs>nowMs&&!p.result&&p.price!=null&&pickHidden(p)&&!via2(p)).length;
-  b.append(el("div","rulenote","theScore and Hard Rock picks are hidden here"+(hid?" ("+hid+" open now)":"")+", unless the 2nd book still has enough edge, then the pick shows at that book. The scan still logs them, so Stats and the Edge tab keep tracking them."));
+  b.append(el("div","rulenote","theScore picks, and Hard Rock picks where its cap is under $"+HR_MIN_STAKE+" or the market is off, are hidden here"+(hid?" ("+hid+" open now)":"")+", unless the 2nd book still has enough edge, then the pick shows at that book. The scan still logs them, so Stats and the Edge tab keep tracking them."));
 }
 // ---- sort (Dec 24 2026): best value first = the expected profit of the suggested bet (stake x edge), so soft-book picks with big edges
 // come to the top; or by start time. Picks gone at the last scan sink to the bottom either way. Kept on this phone.
 let pickSort=store.get("pickSort","value");
-function pickValue(p){ const v=via2(p)?at2(p):p, sw=stakeWhy(v.price,v.edge,bankroll||3500,maxBet); if(!sw) return 0; return capStake(sw.stake,v.book,p.sport,v.price)*v.edge/100; }
+function pickValue(p){ const v=via2(p)?at2(p):p, sw=stakeWhy(v.price,v.edge,bankroll||3500,maxBet); if(!sw) return 0; return capStake(sw.stake,v.book,p.sport,v.price,p.market)*v.edge/100; }
 function sortPicks(list){ const now=Date.now(), gone=p=>{ const t=liveTag(p,now); return t&&t.gone&&!(p.placed||p.placed2)?1:0; };
   return list.slice().sort((a,b)=>gone(a)-gone(b)||(pickSort==="time"?(a.startMs-b.startMs):(pickValue(b)-pickValue(a)||a.startMs-b.startMs))); }
 function renderPicks(){
@@ -1452,6 +1464,14 @@ function stakeNote(w){
   box.append(el("div","mu","Bankroll is your Dashboard's Total Bankroll. Edge is the pick's edge over Pinnacle's no-vig price at the scan. Your phone alert uses the same math."));
   return box;
 }
+// a Hard Rock bet bigger than its max (Kyle: "If I turn back Hard Rock back on, then yes, I would want the split"): bet its max there and the
+// rest at the 2nd book, if that price still clears its alert bar, at most that book's own bet (and its own limit), in $5 steps
+function hrSplit(p, full){
+  if(bookKey(p.book)!=="hardrock"||full==null) return null; const m=hrMax(p); if(m==null||m<HR_MIN_STAKE||full<=Math.floor(m)) return null;
+  const hr=Math.floor(m), q=at2(p), ok2=p.book2&&p.price2!=null&&bookKey(p.book2)!=="hardrock"&&!pickHidden(q)&&barOk(q);
+  let rest=0; if(ok2){ const pf=pickFair(p,pickKey(p)), e2=pf?(pf.fair*toDec(p.price2)-1)*100:p.edge2, own=capStake(suggestedStake(p.price2,e2,bankroll,maxBet),p.book2,p.sport,p.price2,p.market);
+    rest=Math.min(full-hr, own||0); rest=rest>=5?5*Math.floor(rest/5):0; }
+  return {hr, rest, full, book2:rest?p.book2:null, price2:p.price2}; }
 function pickCard(p){
   const c=el("div","card"+(p.placed||p.placed2?" placed":"")+(isFocus(p)?" focus":"")), key=pickKey(p);
   const v2=via2(p), sp=v2?p.price2:p.price, sb=v2?p.book2:p.book;   // shown at the 2nd book when the best is at a hidden book
@@ -1466,12 +1486,13 @@ function pickCard(p){
   const pr=el("div","price"); const a=el("span"); a.append(el("b",null,amer(sp))," "+sb); pr.append(a);
   pr.append(el("span",null,"Edge "+(se!=null?edgeTxt(se):"+?%")));
   { const ct=circaTag(p,v2?p.price2:null); if(ct) pr.append(ct); }
-  const sw=stakeWhy(sp,se,bankroll,maxBet), lc=sw?limitCap(sb,p.sport,sp):null;
+  const sw=stakeWhy(sp,se,bankroll,maxBet), lc=sw?limitCap(sb,p.sport,sp,p.market):null, hs=sw&&!v2?hrSplit(p,sw.stake):null;
   if(sw&&lc&&sw.stake>lc.cap){ sw.limited=lc; sw.stake=lc.cap; }
   if(sw){ const sv=el("button","why"); sv.type="button"; sv.setAttribute("aria-expanded",String(!!stakeOpen[key])); sv.setAttribute("aria-label","Bet $"+sw.stake+". Show how this stake is worked out");
     sv.append("Bet ",el("b",null,"$"+sw.stake)); sv.onclick=()=>{ stakeOpen[key]=!stakeOpen[key]; renderPicks(); }; pr.append(sv); }
+  if(hs) pr.append(el("span","split",hs.rest?"Hard Rock's max. Then $"+hs.rest+" at "+hs.book2+" "+amer(hs.price2):"Hard Rock's max ($"+hs.full+" was the full bet; no 2nd book clears its bar for the rest)"));
   const w=walkAway(pf?pf.fair:p.fair); if(w!=null) pr.append(el("span",null,"Bet down to "+amer(w)));
-  if(v2) pr.append(el("span",null,"Best was "+p.book+" "+amer(p.price)+(pickHidden(p)?" (hidden)":" (under its "+barNeed(p)+"% bar)")));
+  if(v2) pr.append(el("span",null,"Best was "+p.book+" "+amer(p.price)+(pickHidden(p)?(bookKey(p.book)==="hardrock"?" ("+hrWhy(p)+")":" (hidden)"):" (under its "+barNeed(p)+"% bar)")));
   else if(p.book2&&p.price2!=null) pr.append(el("span",null,"2nd: "+p.book2+" "+amer(p.price2)));
   c.append(pr);
   if(sw&&stakeOpen[key]) c.append(stakeNote(sw));
@@ -1664,7 +1685,7 @@ function logForm(p){
   const v2=via2(p);   // best price at a hidden book: only the 2nd book is offered
   (v2?[]:[["1",p.book+" "+amer(p.price)]]).concat(has2?[["2",p.book2+" "+amer(p.price2)]]:[]).forEach(([v,t])=>{const o=el("option",null,t);o.value=v;bookSel.append(o);});
   const lb=el("label","full","Book"); lb.append(bookSel);
-  const odds=inp("Odds you got",String(v2?p.price2:p.price),"decimal",true), stake=inp("Stake ($)",String(capStake(suggestedStake(v2?p.price2:p.price,v2?p.edge2:p.edge,bankroll,maxBet),v2?p.book2:p.book,p.sport,v2?p.price2:p.price)??unit),"decimal");
+  const odds=inp("Odds you got",String(v2?p.price2:p.price),"decimal",true), stake=inp("Stake ($)",String(capStake(suggestedStake(v2?p.price2:p.price,v2?p.edge2:p.edge,bankroll,maxBet),v2?p.book2:p.book,p.sport,v2?p.price2:p.price,p.market)??unit),"decimal");
   const line=inp("Line",String(ownLine(p)??0),"decimal",true); if(p.market==="Moneyline") line.classList.add("hidden");
   const bonus=inp("Bonus bet part ($)","","decimal"); bonus.querySelector("input").placeholder="0";
   const bnote=el("p","mu full","Leave bonus blank for an all-cash bet. If you lose, only the cash part counts as lost."); bnote.style.margin="0";
@@ -1675,7 +1696,14 @@ function logForm(p){
   const key=pickKey(p), oin=odds.querySelector("input"), sin=stake.querySelector("input"), rbox=el("div","live full hidden"); let stakeTouched=false;
   sin.addEventListener("input",()=>{ stakeTouched=true; });
   const lin=line.querySelector("input");
-  const recalc=()=>{ const bk=bookSel.value==="2"?p.book2:p.book, rc=showRecheck(rbox,p,key,oin.value,bk,lin.value); if(rc&&rc.stake!=null&&!stakeTouched) sin.value=String(capStake(rc.stake,bk,p.sport,num(oin.value))); };
+  // a Hard Rock split: Hard Rock's max first, then the rest at the 2nd book (two Wagers rows); once the Hard Rock part is placed the form
+  // opens on the 2nd book with the rest
+  const fullHR=v2?null:(()=>{ const pf=pickFair(p,key), e=pf&&p.price!=null?(pf.fair*toDec(p.price)-1)*100:p.edge; return suggestedStake(p.price,e,bankroll,maxBet); })(), hsF=v2?null:hrSplit(p,fullHR);
+  const splitNote=el("p","mu full"); splitNote.style.margin="0";
+  if(hsF){ splitNote.textContent="Hard Rock takes at most $"+hsF.hr+" here"+(hsF.rest?". Log $"+hsF.hr+" at Hard Rock, then tap Log another for $"+hsF.rest+" at "+hsF.book2+".":", and no 2nd book clears its bar for the rest.");
+    if(hsF.rest&&p.placed&&has2) bookSel.value="2"; }
+  const recalc=()=>{ const two=bookSel.value==="2", bk=two?p.book2:p.book, rc=showRecheck(rbox,p,key,oin.value,bk,lin.value);
+    if(rc&&rc.stake!=null&&!stakeTouched){ let st=capStake(rc.stake,bk,p.sport,num(oin.value),p.market); if(two&&hsF&&hsF.rest&&p.placed) st=Math.min(st,hsF.rest); sin.value=String(st); } };
   oin.addEventListener("input",recalc); lin.addEventListener("input",()=>{ recalc(); if(!sameLine(lin.value,ownLine(p))) pinLinesFresh(recalc); });
   if(p.market!=="Moneyline") pinLinesFresh(recalc);
   bookSel.onchange=()=>{ const two=bookSel.value==="2"; oin.value=String(two?p.price2:p.price); recalc(); };
@@ -1684,7 +1712,8 @@ function logForm(p){
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Log to Wagers"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{openForm=null;logPrefill=null;renderPicks();};
   row.append(save,cancel);
-  f.append(lb,odds,stake,line,rbox,bonus,bnote,row,msg); recalc();
+  if(bookSel.value==="2") oin.value=String(p.price2);
+  f.append(lb,odds,stake,line,rbox); if(hsF) f.append(splitNote); f.append(bonus,bnote,row,msg); recalc();
   let confirmDup=false;
   f.onsubmit=async ev=>{ev.preventDefault(); if(busy) return;
     const second=bookSel.value==="2";
@@ -2580,7 +2609,7 @@ function fitTiles(box){ const rows=box.classList.contains("big")?[box]:[...box.q
   rows.forEach(row=>{ const bs=[...row.querySelectorAll("b")], long=bs.some(b=>b.textContent.length>7); bs.forEach(b=>b.classList.toggle("long",long)); }); }
 function usd(n){ return (n<0?"-$":"$")+Math.abs(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
 // Cash per book: books Kyle hides (theScore from Mon Dec 21, Arizona date; Hard Rock, out of the scan again from Dec 21)
-const HIDE_BOOKS=[{key:"hardrock"},{key:"thescore",from:"2026-12-21"}];
+const HIDE_BOOKS=[{key:"thescore",from:"2026-12-21"}];   // Hard Rock back from Dec 30 2026
 function azDay(ms){ return new Date(ms+AZ_OFFSET_H*3600e3).toISOString().slice(0,10); }
 function hiddenBook(name, nowMs){ const k=bookKey(name), d=azDay(nowMs); return HIDE_BOOKS.some(h=>h.key===k&&(!h.from||d>=h.from)); }
 // the Dashboard shows whole dollars, so cash comes from the Bankroll balances (cents) and Move = target - cash - open bets, as the sheet works it
@@ -3007,27 +3036,28 @@ function renderLimits(){
   box.append(el("h2",null,"Book limits"));
   const list=Object.values(limits).sort((a,b)=>a.book.localeCompare(b.book)||a.sport.localeCompare(b.sport));
   box.append(el("p","sub",list.length?"The newest limit for each book and sport. Suggested bets on picks and phone alerts are cut so they win no more than the max win (or stake no more than the max stake). Save a row with \"Limit lifted\" ticked to remove one.":"No limits saved. When a book won't take your full bet, save what it allowed here, and suggested bets at that book will stay under it."));
-  if(list.length) box.append(tableOf(list.map(l=>({book:l.book, sport:l.sport, win:l.lifted?"lifted":l.win>0?usd0(l.win):"–", stake:l.lifted?"":l.stake>0?usd0(l.stake):"–"})),[["Book","book"],["Sport","sport"],["Max win","win"],["Max stake","stake"]]));
+  if(list.length) box.append(tableOf(list.map(l=>({book:l.book, sport:l.sport, market:l.market||"Any", win:l.off?"off":l.lifted?"lifted":l.win>0?usd0(l.win):"–", stake:l.off||l.lifted?"":l.stake>0?usd0(l.stake):"–"})),[["Book","book"],["Sport","sport"],["Market","market"],["Max win","win"],["Max stake","stake"]]));
   if(!limForm){ const b=el("button","btn alt","Add a limit"); b.type="button"; b.onclick=()=>{ limForm=true; limMsg=""; renderLimits(); }; box.append(b); if(limMsg) box.append(el("p","ok",limMsg)); return; }
-  const f=el("form","log"), bk=el("select"), sp=el("select");
-  BOOKS.forEach(x=>{ const o=el("option",null,x); o.value=x; bk.append(o); }); LIM_SPORTS.forEach(x=>{ const o=el("option",null,x); o.value=x; sp.append(o); });
-  const lb=el("label",null,"Book"); lb.append(bk); const ls=el("label",null,"Sport"); ls.append(sp);
+  const f=el("form","log"), bk=el("select"), sp=el("select"), mk=el("select");
+  BOOKS.concat(BOOKS.some(x=>bookKey(x)==="hardrock")?[]:["Hard Rock Bet"]).forEach(x=>{ const o=el("option",null,x); o.value=x; bk.append(o); }); LIM_SPORTS.forEach(x=>{ const o=el("option",null,x); o.value=x; sp.append(o); });
+  LIM_MARKETS.forEach(x=>{ const o=el("option",null,x==="Any"?"Any market":x); o.value=x; mk.append(o); });
+  const lb=el("label",null,"Book"); lb.append(bk); const ls=el("label",null,"Sport"); ls.append(sp); const lm=el("label",null,"Market"); lm.append(mk);
   const odds=inp("Odds of the bet",""," decimal".trim(),true), mx=inp("Most it let you bet ($)","","decimal"), note=inp("Note","","text"); note.classList.add("full");
   const lift=el("label","chk full"), li=el("input"); li.type="checkbox"; lift.append(li,"Limit lifted (the book takes full bets again)");
   const out=el("div","mu full"), msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Save limit"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ limForm=false; renderLimits(); }; row.append(save,cancel);
   const calc=()=>{ const o=num(val(odds)), m=num(val(mx)); out.textContent=li.checked?"":o&&Math.abs(o)>=100&&m>0?"That's a max win of "+usd0(m*(toDec(o)-1))+".":""; };
   [odds,mx].forEach(x=>x.querySelector("input").addEventListener("input",calc)); li.addEventListener("change",calc);
-  f.append(lb,ls,odds,mx,out,note,lift,row,msg);
+  f.append(lb,ls,lm,odds,mx,out,note,lift,row,msg);
   f.onsubmit=async ev=>{ ev.preventDefault(); if(limBusy) return;
     const o=num(val(odds)), m=num(val(mx));
     if(!li.checked&&!(o&&Math.abs(o)>=100&&m>0)){ msg.textContent="Enter the odds (like -110 or +150) and the most it let you bet."; return; }
     const win=li.checked?"":Math.round(m*(toDec(o)-1)*100)/100;
-    const rowV=[Math.floor(azSerial(Date.now())), bk.value, sp.value, "", li.checked?"":o, "", li.checked?"":m, win, (li.checked?"lifted ":"")+val(note)];
+    const rowV=[Math.floor(azSerial(Date.now())), bk.value, sp.value, mk.value==="Any"?"":mk.value, li.checked?"":o, "", li.checked?"":m, win, (li.checked?"lifted ":"")+val(note)];
     limBusy=true; save.disabled=true; msg.textContent="Saving…";
     try{ await saveChange("limit","limit",bk.value+" limit",{append:{range:"Book_Limits!A1:A1000",first:1,max:1000,full:"Book_Limits is full past row 1000."},writes:[{range:"Book_Limits!A{r}:I{r}",values:[rowV]}]});
-      const key=bookKey(bk.value)+"|"+sp.value.toUpperCase(); limits[key]={win:li.checked?null:win, stake:li.checked?null:m, odds:o, note:val(note), book:bk.value, sport:sp.value, lifted:li.checked};
-      limForm=false; limMsg="Saved: "+bk.value+(sp.value!=="All"?" "+sp.value:"")+(li.checked?" limit lifted.":" max win "+usd0(win)+"."); renderLimits(); renderPicks(); }
+      const mkv=mk.value==="Any"?"":mk.value, key=bookKey(bk.value)+"|"+sp.value.toUpperCase()+(mkv?"|"+mkv:""); limits[key]={win:li.checked?null:win, stake:li.checked?null:m, odds:o, note:val(note), book:bk.value, sport:sp.value, market:mkv||"Any", lifted:li.checked, off:/^\s*off\b/i.test(val(note))};
+      limForm=false; limMsg="Saved: "+bk.value+(sp.value!=="All"?" "+sp.value:"")+(mkv?" "+mkv.toLowerCase():"")+(li.checked?" limit lifted.":" max win "+usd0(win)+"."); renderLimits(); renderPicks(); }
     catch(e){ msg.textContent=errText(e)+partNote("Book_Limits"); save.disabled=false; }
     limBusy=false; };
   box.append(f);
