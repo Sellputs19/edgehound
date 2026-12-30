@@ -563,13 +563,14 @@ function oddsFromPayout(stake, payout, cash){
   return Math.round(o*10000)/10000;
 }
 // time frames for History, in Arizona game days (Sheets serial day numbers)
-const FRAMES = [["today","Today"],["d3","Last 3 days"],["month","Current month"],["m3","Last 3 months"],["m6","Last 6 months"],["year","Current year"],["prev","Previous year"]];
+const FRAMES = [["today","Today"],["yest","Yesterday"],["d3","Last 3 days"],["month","Current month"],["m3","Last 3 months"],["m6","Last 6 months"],["year","Current year"],["prev","Previous year"]];
 function frameRange(key, nowMs){
   const today=Math.floor(azSerial(nowMs)), d=new Date((today-25569)*86400e3), Y=d.getUTCFullYear(), M=d.getUTCMonth(), D=d.getUTCDate();
   const ser=(y,m,dd)=>Date.UTC(y,m,dd)/86400e3+25569;
   const back=n=>{ const dim=new Date(Date.UTC(Y,M-n+1,0)).getUTCDate(); return ser(Y,M-n,Math.min(D,dim))+1; }; // the day after the same date n months ago
   switch(key){
     case "today": return {from:today,to:today};
+    case "yest": return {from:today-1,to:today-1};   // Dec 30 2026, Kyle: "add yesterday ... see how i did overall the following morning"
     case "month": return {from:ser(Y,M,1),to:today};
     case "m3": return {from:back(3),to:today};
     case "m6": return {from:back(6),to:today};
@@ -2253,7 +2254,7 @@ function cashOutForm(w, edit){
 }
 function frameWords(k,r){
   const md=s=>{const d=new Date((s-25569)*86400e3); return (d.getUTCMonth()+1)+"/"+d.getUTCDate();};
-  return {today:"today",d3:"the last 3 days",month:"this month",m3:"the last 3 months (since "+md(r.from)+")",m6:"the last 6 months (since "+md(r.from)+")",year:"this year",prev:"last year ("+new Date((r.from-25569)*86400e3).getUTCFullYear()+")"}[k]||"the last 3 days";
+  return {today:"today",yest:"yesterday",d3:"the last 3 days",month:"this month",m3:"the last 3 months (since "+md(r.from)+")",m6:"the last 6 months (since "+md(r.from)+")",year:"this year",prev:"last year ("+new Date((r.from-25569)*86400e3).getUTCFullYear()+")"}[k]||"the last 3 days";
 }
 function renderHistory(){
   const box=$("#hist"); box.textContent="";
@@ -2282,7 +2283,7 @@ function renderHistory(){
   fitTiles(sum); box.append(sum);
   if(!list.length){ box.append(el("p","empty","No bets"+fdesc+" on Wagers for "+words+".")); return; }
   box.append(el("p","mu",list.length+(list.length===1?" bet":" bets")+fdesc+" on Wagers for "+words+", by game day. Bets on games after today show up on their game day, or today once you grade them. On a win, tap Fix payout to enter the exact amount the book paid. Graded one wrong? Tap Change result."));
-  const today=Math.floor(azSerial(Date.now())), days=[...new Set(list.map(w=>w.hday))], short=frame==="today"||frame==="d3";
+  const today=Math.floor(azSerial(Date.now())), days=[...new Set(list.map(w=>w.hday))], short=frame==="today"||frame==="yest"||frame==="d3";
   days.forEach((d,i)=>{
     const g=list.filter(w=>w.hday===d), gd=g.filter(w=>w.result&&w.result!=="Pending"), gp=gd.reduce((t,w)=>t+(w.profit||0),0);
     const label=new Date((d-25569)*86400e3).toLocaleDateString("en-US",{timeZone:"UTC",weekday:"short",month:"numeric",day:"numeric"});

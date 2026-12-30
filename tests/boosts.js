@@ -24,6 +24,10 @@ const click=e=>e.dispatchEvent(new w.MouseEvent("click",{bubbles:true}));
     a.ok(sp("Open bets")&&sp("Picks to look at")&&![...$("#stats").querySelectorAll("span.go")].some(x=>/Your unit/.test(x.textContent)),"two tappable counts");
     click(sp("Open bets")); await sleep(100); a.ok(!$("#v-open").classList.contains("hidden")&&$("#v-picks").classList.contains("hidden"),"Open bets count opens Open bets");
     click(sp("Picks to look at")); await sleep(100); a.ok(!$("#v-picks").classList.contains("hidden")&&$("#v-open").classList.contains("hidden"),"Picks count opens Picks"); }
+  // History time frame has Yesterday: the Arizona day before today (Dec 30 2026)
+  { const n=Date.now(), t=Math.floor(w.azSerial(n)), r=w.frameRange("yest",n); a.ok(r.from===t-1&&r.to===t-1,"Yesterday is the day before today");
+    click($("#t-hist")); await sleep(150);
+    const opts=[...$("#hist").querySelectorAll("select option")].map(o=>o.textContent); console.log("FRAMES:",opts.slice(0,4)); a.ok(opts.includes("Yesterday"),"Yesterday in the dropdown"); }
   click($("#t-stats")); await sleep(200);
   a.ok($("#st-sec-boost"),"Boosts chip"); click($("#st-sec-boost")); await sleep(200);
   const t=$("#statsview").textContent; console.log("BOOSTS:",t);
