@@ -29,6 +29,14 @@ const click=e=>e.dispatchEvent(new w.MouseEvent("click",{bubbles:true}));
     click($("#t-hist")); await sleep(150);
     const opts=[...$("#hist").querySelectorAll("select option")].map(o=>o.textContent); console.log("FRAMES:",opts.slice(0,4)); a.ok(opts.includes("Yesterday"),"Yesterday in the dropdown"); }
   click($("#t-stats")); await sleep(200);
+  // Profit tile: tap for dollars, tap again for units (Dec 30 2026); the Bankroll tile says open bets aren't counted
+  { const pt=()=>[...$("#statsview").querySelectorAll(".big>div")].find(d=>d.firstChild&&d.firstChild.textContent==="Profit");
+    const u0=pt().querySelector("b").textContent; console.log("PROFIT:",u0,"|",pt().textContent); a.ok(/u$/.test(u0)&&/tap for dollars/.test(pt().textContent),"starts in units");
+    click(pt()); await sleep(50); const d1=pt().querySelector("b").textContent; console.log("PROFIT $:",d1,"|",pt().textContent);
+    a.strictEqual(d1,"+$"+Math.round(parseFloat(u0)*75).toLocaleString("en-US"),"dollars = units x $75"); a.ok(/\$75 a unit\) · tap for units/.test(pt().textContent));
+    click(pt()); await sleep(50); a.strictEqual(pt().querySelector("b").textContent,u0,"back to units");
+    const bk=[...$("#statsview").querySelectorAll(".big>div")].find(d=>d.firstChild&&d.firstChild.textContent==="Bankroll"); console.log("BANKROLL:",bk.textContent);
+    a.ok(!/plus .* open bet/.test(bk.textContent),"no 'plus' open bets"); }
   a.ok($("#st-sec-boost"),"Boosts chip"); click($("#st-sec-boost")); await sleep(200);
   const t=$("#statsview").textContent; console.log("BOOSTS:",t);
   const rowsOf=h=>{ const hs=[...$("#statsview").querySelectorAll("h2")].find(x=>x.textContent===h); let n=hs.nextElementSibling; while(n&&!n.querySelector("table")) n=n.nextElementSibling;

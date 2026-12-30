@@ -38,6 +38,8 @@ header .eh-gear{float:right;margin:0 0 0 10px;min-height:36px;padding:0 12px;bor
 .stats{display:flex;flex-wrap:wrap;align-items:center;gap:10px 0;margin-top:14px;font-size:12.5px;color:rgba(255,255,255,.82)}
 .stats>span:not(.fresh){padding:0 16px;border-left:1px solid rgba(255,255,255,.22)}
 .stats>span:first-child{padding-left:0;border-left:0}
+.big>div.tap{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.big>div.tap:active{opacity:.7}
 .stats>span.go{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .stats>span.go:active{opacity:.7}
 .stats>span.go:focus-visible{outline:2px solid #fff;outline-offset:3px;border-radius:6px}
@@ -2902,6 +2904,7 @@ function renderStatsView(){
   else if(statsSec==="charts"){ const cb=el("div"); cb.id="chartsview"; box.append(cb); renderCharts(); }
   else { const tb=el("div"); tb.id="timing"; box.append(tb); renderTiming(); }
 }
+let profitUsd=!!store.get("profitUsd",false);
 function statsOverview(box, m){
   const big=el("div","big");
   const card=(label,val,small,cls)=>{ const d=el("div"); d.append(el("small",null,label), el("b",cls||null,val||"–")); if(small) d.append(el("small",null,small)); big.append(d); };
@@ -2910,7 +2913,12 @@ function statsOverview(box, m){
   const bn=bank&&num(bank.value);
   const potB=PLAN_LIM&&PLAN_LIM.bank>0&&bn!=null?PLAN_LIM.bank:0;   // Total Bankroll includes betting money in the bank (Dashboard B14)
   card("Bankroll",bn!=null?(bn<0?"-$":"$")+Math.abs(Math.round(bn)).toLocaleString("en-US"):(bank&&bank.value),(potB?usd0(bn-potB)+" in your books + "+usd0(potB)+" in your bank":"cash in your books")+(ob&&+ob.value?". Not counted: "+(risk?risk.value:"")+" in "+ob.value+(ob.value==="1"?" open bet":" open bets"):""));   // Dec 30 2026, Kyle: "plus" read as if open bets were in the total
-  card("Profit",net&&(net.value+"u"),"your bets, "+((net&&(net.label.match(/\(([^)]+)\)/)||[])[1])||"units"),sign(net&&net.value));
+  // tap Profit to switch between units and dollars, and tap again to go back (Dec 30 2026, Kyle); the choice stays on this phone
+  { const uw=(net&&(net.label.match(/\(([^)]+)\)/)||[])[1])||"units", ud=num((uw.match(/\$\s*([\d,.]+)/)||[])[1]||"")||unit, nv=net&&num(net.value), usd=!!profitUsd&&nv!=null&&ud>0;
+    card("Profit",usd?(nv<0?"-$":"+$")+Math.abs(Math.round(nv*ud)).toLocaleString("en-US"):net&&(net.value+"u"),usd?"your bets, in dollars ("+usd0(ud)+" a unit) · tap for units":"your bets, "+uw+(nv!=null&&ud>0?" · tap for dollars":""),sign(net&&net.value));
+    const t=big.lastChild; if(nv!=null&&ud>0){ t.className="tap"; t.setAttribute("role","button"); t.tabIndex=0; t.setAttribute("aria-label","Profit, show in "+(usd?"units":"dollars"));
+      const flip=()=>{ profitUsd=!usd; store.set("profitUsd",profitUsd); renderStatsView(); };
+      t.onclick=flip; t.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); flip(); } }; } }
   // Today from Wagers with History's rule (a bet graded before its game day counts today), so the two tabs agree; Dashboard if Wagers isn't loaded
   const tday=statsToday(wagers,Date.now());
   if(tday) card("Today",(tday.pl<0?"-$":"$")+Math.abs(tday.pl).toFixed(2),tday.w+"-"+tday.l+(tday.pend?", "+tday.pend+" pending":"")+(unit>0?" · "+(tday.pl/unit).toFixed(2)+"u":""),sign(String(tday.pl)));
