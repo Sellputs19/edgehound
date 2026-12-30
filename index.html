@@ -2909,7 +2909,7 @@ function statsOverview(box, m){
   const w=m(/^Wins today/), l=m(/^Losses today/), pend=m(/^Still pending today/), ob=m(/^Open Bets$/), risk=m(/^Open Bets At Risk/);
   const bn=bank&&num(bank.value);
   const potB=PLAN_LIM&&PLAN_LIM.bank>0&&bn!=null?PLAN_LIM.bank:0;   // Total Bankroll includes betting money in the bank (Dashboard B14)
-  card("Bankroll",bn!=null?(bn<0?"-$":"$")+Math.abs(Math.round(bn)).toLocaleString("en-US"):(bank&&bank.value),(potB?usd0(bn-potB)+" in your books + "+usd0(potB)+" in your bank":"cash in your books")+(ob&&+ob.value?", plus "+(risk?risk.value:"")+" in "+ob.value+(ob.value==="1"?" open bet":" open bets"):""));
+  card("Bankroll",bn!=null?(bn<0?"-$":"$")+Math.abs(Math.round(bn)).toLocaleString("en-US"):(bank&&bank.value),(potB?usd0(bn-potB)+" in your books + "+usd0(potB)+" in your bank":"cash in your books")+(ob&&+ob.value?". Not counted: "+(risk?risk.value:"")+" in "+ob.value+(ob.value==="1"?" open bet":" open bets"):""));   // Dec 30 2026, Kyle: "plus" read as if open bets were in the total
   card("Profit",net&&(net.value+"u"),"your bets, "+((net&&(net.label.match(/\(([^)]+)\)/)||[])[1])||"units"),sign(net&&net.value));
   // Today from Wagers with History's rule (a bet graded before its game day counts today), so the two tabs agree; Dashboard if Wagers isn't loaded
   const tday=statsToday(wagers,Date.now());
