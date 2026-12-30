@@ -55,6 +55,10 @@ const click=e=>e.dispatchEvent(new w.MouseEvent("click",{bubbles:true}));
   const wr=writes.find(x=>/^Book_Limits!/.test(x.range)); console.log("LIMIT ROW:",JSON.stringify(wr&&wr.values));
   a.ok(wr&&wr.values[0][1]==="Hard Rock Bet"&&wr.values[0][2]==="NFL"&&wr.values[0][3]==="Total"&&wr.values[0][6]===100,"saved with its market");
   a.ok(w.hrOk({book:"Hard Rock Bet",sport:"nfl",market:"Total",price:-110}),"the new cap counts at once");
+  // live price check: Hard Rock takes theScore's place in the call when the pick or its 2nd book is Hard Rock (still 10 books, 1 credit)
+  const lbH=w.liveBooks("basketball_nba",{book:"Hard Rock Bet",book2:"BetMGM"}), lb2=w.liveBooks("basketball_nba",{book:"BetMGM",book2:"Hard Rock Bet"}), lbN=w.liveBooks("basketball_nba",{book:"BetMGM",book2:"Caesars"});
+  a.ok(/hardrockbet/.test(lbH)&&!/espnbet/.test(lbH)&&/hardrockbet/.test(lb2)&&/espnbet/.test(lbN)&&!/hardrockbet/.test(lbN),"live check books");
+  a.strictEqual(lbH.split(",").length,9,"9 books before the second sharp");
   if(errs.length){ console.log("ERRORS",errs); process.exit(1); }
   console.log("HARD ROCK TEST OK"); process.exit(0);
 })().catch(e=>{ console.log("FAIL",e.message, errs); process.exit(1); });

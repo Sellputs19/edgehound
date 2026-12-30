@@ -319,7 +319,7 @@ function weekGroups(s){
 const SC = {logged:0,sport:1,gdate:2,matchup:3,market:4,sel:5,book:6,price:7,fair:8,edge:9,result:13,close:11,clv:12,event:15,start:16,line:17,side:18,placed:19,book2:20,price2:21,edge2:22,placed2:23};
 // what the live scan sends to Telegram (scan.py: NOTIFY_MIN/MAX_PRICE, SPREAD_ALERTS=True since Dec 20, NOTIFY_HOURS=36, ALERT_BOOK_OFF_FROM; every logged pick already has 1.5%+ edge at an allowed book)
 const TG_OFF = {"theScore Bet": Date.UTC(2026,11,21,1,0)};   // Sun Dec 20, 6 PM Arizona
-// Hard Rock Bet was back in the scan Dec 20-21 (no college basketball), then off again Dec 21 on Kyle's "Take it out" (scan.py INCLUDE_HARD_ROCK = False)
+// Hard Rock Bet: in the scan Dec 20-21, off Dec 21 ("Take it out"), back Dec 30 as an extra book ("Turn Hard Rock back on"), never college basketball
 const TG_NO_SPORT = {"Hard Rock Bet": ["ncaab"]};
 const TG_SOCCER = ["epl","mls","laliga","bundes","seriea","ligue1","ucl","uel","ered","champ","uecl","unl","euroq"];
 // scan.py alert_max_price: soccer moneylines (3-way) alert up to +300 since Dec 20; everything else up to +200
@@ -452,7 +452,7 @@ function parseCirca(values){ // Circa_Check!A2:J rows (the app reads the newest 
   return out;
 }
 // Picks tab only: books Kyle no longer bets (Dec 22: "Can they be hidden on the app but still tracked"). theScore alerts are off from
-// Sun 12/20 6 PM Arizona; Hard Rock is out of the scan (INCLUDE_HARD_ROCK = False). The scan still logs their picks to Sharp_Scan,
+// Sun 12/20 6 PM Arizona. (Hard Rock was out Dec 21-30; it's back, see below.) The scan still logs their picks to Sharp_Scan,
 // so Stats, the Edge tab and the timing map keep counting them for a later look at adding theScore back.
 const PICKS_HIDE = [/^thescore/i];
 // Hard Rock is back (Dec 30 2026, Kyle: "Turn Hard Rock back on"): its picks show only for a sport and market with its own cap row on
@@ -678,13 +678,14 @@ const ODDS_KEY = {nhl:"icehockey_nhl",nfl:"americanfootball_nfl",ncaaf:"american
   epl:"soccer_epl",mls:"soccer_usa_mls",laliga:"soccer_spain_la_liga",bundes:"soccer_germany_bundesliga",seriea:"soccer_italy_serie_a",ligue1:"soccer_france_ligue_one",ucl:"soccer_uefa_champs_league",
   uel:"soccer_uefa_europa_league",ered:"soccer_netherlands_eredivisie",champ:"soccer_efl_champ",uecl:"soccer_uefa_europa_conference_league",unl:"soccer_uefa_nations_league",euroq:"soccer_uefa_euro_qualification"};
 // Pinnacle + your 8 books + one second sharp = 10 books = billed as 1 region, so 1 credit for 1 market.
-// Same books as scan.py books_for (Hard Rock off again from Dec 21, so theScore in every sport)
+// Same books as scan.py books_for. Hard Rock is back from Dec 30 2026: when the pick or its 2nd book is Hard Rock, Hard Rock takes theScore's
+// place (theScore picks are hidden), so a check still asks for 10 books and costs 1 credit
 const LIVE_BOOKS_BASE = "pinnacle,fanduel,draftkings,betmgm,fanatics,betrivers,williamhill_us,ballybet";
-function liveBooks(sk){ return LIVE_BOOKS_BASE+",espnbet"; }
+function liveBooks(sk, p){ const hr=p&&[p.book,p.book2].some(b=>bookKey(b)==="hardrock"); return LIVE_BOOKS_BASE+(hr?",hardrockbet":",espnbet"); }
 function liveArgs(p){
   const sk=ODDS_KEY[String(p.sport).toLowerCase()], mk={Moneyline:"h2h",Spread:"spreads",Total:"totals"}[p.market];
   if(!sk||!mk||!/^[a-zA-Z0-9]{8,64}$/.test(String(p.event||""))) return null;
-  return {sport:sk, event:String(p.event), market:mk, books:liveBooks(sk)+","+(sk.startsWith("soccer_")||sk==="basketball_euroleague"?"betfair_ex_uk":"circasports")};
+  return {sport:sk, event:String(p.event), market:mk, books:liveBooks(sk,p)+","+(sk.startsWith("soccer_")||sk==="basketball_euroleague"?"betfair_ex_uk":"circasports")};
 }
 function liveFormula(a, tapMs){ return `=BTP_PRICE("${a.sport}","${a.event}","${a.market}","${a.books}",${Math.round(tapMs)})`; }
 // Shin de-vig, same as scan.py
@@ -2089,7 +2090,7 @@ function hMoney(n){ return (Math.abs(n)<0.005?"$":n<0?"-$":"+$")+Math.abs(n).toF
 function hedgeOffers(leg, rows){
   if(leg.market==="Prop") return [];
   const opp=H_OPP[leg.side]||(leg.market==="Moneyline"?(leg.side==="home"?"away":"home"):null), r=hedgePinRows(leg,rows).find(x=>x.side===opp); if(!r) return [];
-  const mine=BOOKS.filter(b=>bookKey(b)!=="hardrock").map(bookKey), out=[];
+  const mine=BOOKS.map(bookKey), out=[];   // Hard Rock back from Dec 30 2026
   (r.books||[]).forEach((us,j)=>{ const bk=PB_LINE_BOOKS[j]; if(us==null||Math.abs(us)<100||!bk||!mine.includes(bookKey(bk))) return;
     out.push({book:bk, us, dec:toDec(us), line:leg.market==="Moneyline"?null:hOwn(leg.market,opp,num(r.line)), updated:r.updated}); });
   return out.sort((a,b)=>b.dec-a.dec).slice(0,3);
@@ -2151,7 +2152,7 @@ function hedgeCard(w, st){
   if(st.voided.length) f.append(el("p","mu full",st.voided.length+(st.voided.length===1?" leg":" legs")+" pushed or voided, so the payout here takes "+(st.voided.length===1?"its":"their")+" price out. Books re-price boosted parlays their own way, so check the book's payout."));
   // Placed it (Dec 25 2026, Kyle: "add a placed it button on the hedge so I dont have to go and add a new bet in the other bets tab"):
   // logs the hedge as its own single on Wagers, written the way a game-line single is (plain selection + own line) so the scan grades it and takes its CLV
-  const books=BOOKS.filter(b=>bookKey(b)!=="hardrock"), bkL=el("label",null,"Book you bet it at"), bk=el("select"); bk.id="h-book-"+key;
+  const books=BOOKS.slice(), bkL=el("label",null,"Book you bet it at"), bk=el("select"); bk.id="h-book-"+key;
   books.forEach(x=>{ const o=el("option",null,x); o.value=x; bk.append(o); }); if(S.book&&books.some(b=>bookKey(b)===bookKey(S.book))) bk.value=books.find(b=>bookKey(b)===bookKey(S.book)); bkL.append(bk);
   bk.onchange=()=>{ S.book=bk.value; calc(); };
   const placeMsg=el("div","full"), place=el("button","btn","Placed it"); place.type="button"; place.id="h-place-"+key;
@@ -2682,7 +2683,7 @@ function tableOf(rows,cols,mineTest){
 const CH_FRAMES=[["all","All time"],["m3","Last 3 months"],["d30","Last 30 days"]];
 const CH_GROUPS=[["book","Book"],["sport","Sport"],["market","Bet type"],["price","Price"]];
 const CH_PRICE=[["-176 or shorter",-1e9,-176],["-175 to -111",-175,-111],["-110 to +110",-110,110],["+111 to +150",111,150],["+151 to +200",151,200],["+201 or longer",201,1e9]];   // your rule buckets
-const CH_OFF_BOOKS=["hardrock","thescore"];   // books you no longer use (Kyle, Dec 21): left out of "Where your edge is"
+const CH_OFF_BOOKS=["thescore"];   // books you no longer use (Kyle, Dec 21): left out of "Where your edge is"; Hard Rock back in from Dec 30 2026
 const CH_FEW=10;   // fewer bets with a closing line than this: shown faded
 let chFrame=store.get("chFrame","all"), chGroup=store.get("chGroup","book"), chMetric=store.get("chMetric","clv");
 function chR2(n){ return Math.round(n*100)/100; }
@@ -2720,7 +2721,7 @@ function chWeeks(ws, from){
   return Object.values(by).sort((a,b)=>a.w-b.w).map(x=>({...x,pl:chR2(x.pl),exp:chR2(x.exp)}));
 }
 // settled bets grouped by book, sport, bet type or price: count, profit, ROI, stake-weighted average CLV
-// books you no longer use (Hard Rock and theScore) are left out of the whole section, so it shows only where you can still bet
+// books you no longer use (theScore) are left out of the whole section, so it shows only where you can still bet
 function chBreak(ws, from, by){
   const g={};
   chSettled(ws).filter(w=>w.day>=from&&!CH_OFF_BOOKS.includes(bookKey(w.book))).forEach(w=>{
@@ -2870,7 +2871,7 @@ function renderCharts(){
   { const c=chCard(box,"Where your edge is",null);
     c.append(chChips(CH_GROUPS,chGroup,k=>{ chGroup=k; store.set("chGroup",k); renderCharts(); }));
     c.append(chChips([["clv","Avg CLV"],["pl","Profit"]],chMetric,k=>{ chMetric=k; store.set("chMetric",k); renderCharts(); }));
-    c.append(el("p","sub",chMetric==="clv"?"Average CLV, weighted by stake, on settled bets with a closing line, leaving out Hard Rock and theScore. CLV settles fast, so it shows edge long before profit does. Faded rows have fewer than "+CH_FEW+" such bets.":"Settled profit, with ROI on what you staked, leaving out Hard Rock and theScore. Profit takes hundreds of bets to mean much, so read it next to Avg CLV."));
+    c.append(el("p","sub",chMetric==="clv"?"Average CLV, weighted by stake, on settled bets with a closing line, leaving out theScore. CLV settles fast, so it shows edge long before profit does. Faded rows have fewer than "+CH_FEW+" such bets.":"Settled profit, with ROI on what you staked, leaving out Hard Rock and theScore. Profit takes hundreds of bets to mean much, so read it next to Avg CLV."));
     const rows=chBreak(wagers,from,chGroup);
     if(!rows.length) c.append(el("p","mu","No settled bets"+sinceTxt+" yet."));
     else { const vals=rows.map(r=>chMetric==="clv"?r.clv:r.pl).filter(v=>v!=null), mx=Math.max(...vals.map(Math.abs),chMetric==="clv"?1:10);
@@ -3013,7 +3014,7 @@ function statsMoney(box, m){
   else box.append(el("p","sub","Your Dashboard's cash per book table has no rows yet, so there's no transfer plan."));
   if(dash.moves.length){ const now=Date.now(), rows=cashRows(dash,now);
     box.append(el("h2",null,"Cash per book"));
-    box.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. The boost books (FanDuel, DraftKings and theScore) keep at least the boost floor for boosts. Hard Rock"+(hiddenBook("theScore Bet",now)?" and theScore get":" gets")+" no picks, so they show only while they hold cash or have a target. Total counts the books shown."));
+    box.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. The boost books (FanDuel, DraftKings and theScore) keep at least the boost floor for boosts. "+(hiddenBook("theScore Bet",now)?"theScore gets no picks, so it shows only while it holds cash or has a target. ":"")+"Hard Rock counts only the picks it can take (its cap lets you bet $"+HR_MIN_STAKE+"+). Total counts the books shown."));
     const hasGap=rows.some(r=>r.gap);   // Gap = what the book's own app says (typed on the Settings tab) minus what the tracker expects
     if(hasGap) box.append(el("p","sub","Gap is what you typed on the Settings tab as each book's real balance, minus what your tracker expects. Anything but $0 means a bet, bonus or transfer is missing or typed wrong."));
     box.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]].concat(hasGap?[["Gap","gap",1]]:[]),r=>r.total));

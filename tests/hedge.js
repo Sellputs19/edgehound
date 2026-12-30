@@ -22,7 +22,7 @@ const legs=[L(R0,"BetMGM",1,"spk","nba","San Antonio Spurs @ New York Knicks","T
   L(R0+3,"DraftKings",2,"spk","nba","San Antonio Spurs @ New York Knicks","Spread","away",4.5,"San Antonio Spurs -4.5",-110)];
 // Pinnacle_Lines A:X (books P:X = FanDuel, DraftKings, BetMGM, Fanatics, BetRivers, Caesars, Bally, theScore, Hard Rock)
 const P=(mkt,sel,pin,fair,ev,side,line,bk)=>[upd,"nba","x","San Antonio Spurs @ New York Knicks",mkt,sel,String(pin),String(fair),"","","",ev,side,line==null?"":String(line),iso(st)].concat(bk.map(x=>x==null?"":String(x)));
-const pin=[P("Total","Over 213.5",-115,0.5186,"spk","over",213.5,[-112,-110,-115,null,-114,-112,-112,-112,-105]),
+const pin=[P("Total","Over 213.5",-115,0.5186,"spk","over",213.5,[-112,-110,-115,null,-114,-112,-112,-112,-111]),
   P("Total","Under 213.5",101,0.4814,"spk","under",213.5,[-108,-110,-105,null,-106,-108,-108,-108,-115]),
   P("Spread","New York Knicks +5.5",-112,0.5133,"spk","home",5.5,[-110,-112,-110,null,-110,-110,-110,-110,100]),
   P("Spread","San Antonio Spurs -5.5",-101,0.4867,"spk","away",5.5,[-110,-108,-110,null,-110,-105,-110,-110,-120])];
@@ -48,7 +48,7 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
   a.strictEqual(Pp.R.toFixed(2),"126.00"); const H=Pp.R/w.toDec(-110); a.strictEqual(H.toFixed(2),"66.00"); a.strictEqual((Pp.W-H).toFixed(2),"40.00");
   click($("#hedge-"+R0)); await sleep(400);
   let t=$("#open").textContent; console.log("PREFILL:",t.slice(t.indexOf("Last leg"),t.indexOf("Last leg")+900));
-  a.ok(/Over 213\.5 -110 DraftKings/.test(t),"best Over chip from the scan"); a.ok(!/-105 Hard Rock/.test(t),"Hard Rock left out");
+  a.ok(/Over 213\.5 -110 DraftKings/.test(t),"best Over chip from the scan"); a.ok(/Over 213\.5 -111 Hard Rock Bet/.test(t),"Hard Rock offered again (back Dec 30)");
   a.ok(/Middle: if the total lands on 214, both bets win/.test(t),"middle at 214 with Over 213.5");
   // Kyle's own example: Over 214.5 at -110
   type($("#h-line-"+R0),"214.5"); type($("#h-odds-"+R0),"-110"); await sleep(50);
