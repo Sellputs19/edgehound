@@ -3445,7 +3445,7 @@ function pbParText(b, best){ return pbSgp(b)?"Est. "+(pbSgpX(b)?"SGPx ":"SGP ")+
 function pbBetWord(b){ return pbSgp(b)?" · smaller bet $":" · bet $"; }
 function pbCombos(pool, nmin, nmax, score, most, K){   // K: return the best K (by score) as a list instead of the best one
   const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
-  const per={}, top=[]; Object.values(best).sort((a,b)=>b.fair*b.dec-a.fair*a.dec).forEach(x=>{ if(top.length>=16||(per[x.event]||0)>=2) return; per[x.event]=(per[x.event]||0)+1; top.push(x); });
+  const per={}, top=[]; Object.values(best).sort((a,b)=>b.fair*b.dec-a.fair*a.dec).forEach(x=>{ if(top.length>=16||(nmax>1&&(per[x.event]||0)>=2)) return; per[x.event]=(per[x.event]||0)+1; top.push(x); });
   let out=null; const pick=[], list=[];
   const walk=(start,n)=>{ if(pick.length===n){ const ev=new Set(pick.map(x=>x.event)); if(ev.size<n) return; const r=score(pick); if(!r) return;
       if(K){ if(list.length<K||r.score>list[list.length-1].score){ let lo=0, hi=list.length; while(lo<hi){ const m=(lo+hi)>>1; if(list[m].score>=r.score) lo=m+1; else hi=m; }
@@ -3527,7 +3527,7 @@ function pbAssignRun(boosts, legs, now, useSkips, ws, legsBy, escRows){ const op
   const base=openSets.concat(taken), waits=new Map(flat.map(b=>[b.row,pbWait(b,now)]));
   // v = what the bet is worth over waiting (EV - the wait bar, x the bet), so a boost with time left only takes legs a boost expiring today can't use better
   const opts=flat.map(b=>({b, c:pbBest(b,legs,now,useSkips?pbSkipSet(b):null,base,PB_CANDS).filter(r=>r.ev*100>=pbBar(b))
-      .map(r=>{ const st=pbBetFor(b,r), wt=waits.get(b.row); return {r, keys:r.legs.map(pbLegKey), v:st?st*(r.ev-(wt?wt.ev:0)):0}; }).filter(x=>x.v>0).sort((x,y)=>y.v-x.v)}))
+      .map(r=>{ const st=pbBetFor(b,r), wt=waits.get(b.row); return {r, keys:r.legs.map(pbLegKey), v:st?st*(r.ev-(wt?wt.ev:0)-(r.opp?PB_OPP_PTS/100:0)):0}; }).filter(x=>x.v>0).sort((x,y)=>y.v-x.v)}))
     .sort((x,y)=>((y.c[0]||{}).v||0)-((x.c[0]||{}).v||0)||x.b.row-y.b.row);
   const rest=[]; for(let i=opts.length-1, t=0;i>=0;i--){ t+=(opts[i].c[0]||{}).v||0; rest[i]=t; }
   let bestTot=-1, bestPick=null, nodes=0; const pick=[], used=new Set();
@@ -3579,6 +3579,31 @@ function pbSwapFind(b, legs, nowMs, best, tapped, avoid){
   const ev=new Set(keep.map(x=>String(x.event))), pool=pbLegsFor(b,legs,nowMs).filter(x=>!ev.has(String(x.event))&&!no.has(pbLegKey(x)));
   const r=pbCombos(pool,k,k,ls=>{ if(!pbLegsOk(b,ls.map(pbLegKey),avoid,keep.concat(ls).map(pbLegKey))) return null; return pbScore(b,keep.concat(ls)); },k);
   return r?Object.assign({},r,{legs:keep.concat(r.legs)}):null; }
+// boosts and your open bets on the same game (Dec 30 2026, Kyle: a profit boost at two books for Miami @ Utah; "1 told me to bet Miami which I
+// placed and the other is telling me to bet Utah"). Each boost is priced on its own against Pinnacle's no-vig price, so both sides can be worth
+// betting with a boost. Now a boost bet with a leg on the other side of a straight bet you still have open shows a note with what the two bets
+// come to together, and when another bet is within PB_OPP_PTS of EV, that one is suggested instead.
+const PB_OPP_PTS=1;
+let pbOppCache={w:null, q:null, m:new Map()};
+function pbLegOpp(x){   // open straight bets on the other side of a game-line leg (oppositeOpen, the same check as on Picks)
+  if(!x||x.prop||!["Moneyline","Spread","Total"].includes(x.market)) return [];
+  if(pbOppCache.w!==wagers||pbOppCache.q!==queue) pbOppCache={w:wagers, q:queue, m:new Map()};
+  const k=pbLegKey(x); if(!pbOppCache.m.has(k)) pbOppCache.m.set(k,oppositeOpen({matchup:x.matchup, market:x.market, sel:x.sel, line:x.line, startMs:x.startMs, sport:x.sport},wagers,queue));
+  return pbOppCache.m.get(k); }
+function pbOpp(ls){ const out=[]; (ls||[]).forEach(x=>pbLegOpp(x).forEach(o=>out.push(Object.assign({leg:x},o)))); return out; }
+// the note on a boost card: which open bet it goes against, and for a boosted single moneyline what the two pay together
+function pbOppBox(b, best, stake){
+  const ox=pbOpp(best&&best.legs); if(!ox.length) return null;
+  const d=el("div","oppo"); d.setAttribute("role","note"); d.append(el("b",null,"Opposite your open bet. "));
+  ox.forEach((x,i)=>{ const w=x.w, single=best.legs.length===1, ml=x.leg.market==="Moneyline"&&String(w.market||"").trim()==="Moneyline";
+    let t=(i?" Also: ":"")+"You have "+x.text+" open"+(x.queued?" (saved on this phone, waiting for signal)":"")+", and this bet has "+x.leg.sel+(single?"":" as a leg")+".";
+    if(single&&ml&&stake>0&&w.odds&&w.stake&&!/draw/i.test(x.leg.sel)&&!/draw/i.test(w.sel)){
+      const mine=payout(w.odds,w.stake), lose=cashPart(w), bw=Math.round(stake*(best.pay-1)*100)/100, sg=v=>(v<0?"-$":"+$")+Math.abs(v).toFixed(2);
+      t+=" Together: "+sg(mine-stake)+" if "+cleanSel(w.sel,"Moneyline")+" wins, "+sg(bw-lose)+" if "+x.leg.sel+" wins. Both bets are worth it on their own; betting this one too adds a little expected profit and lowers how much rides on one result.";
+    } else if(!single) t+=" When your open bet wins, this parlay loses, and the other way round.";
+    if(x.note) t+=" "+x.note;
+    d.append(t); });
+  return d; }
 function pbBest(b, legs, nowMs, skip, avoid, K){   // skip: leg sets (pbSig) skipped on Picks, left out so the next best use of the boost comes up; avoid: leg-key sets not to repeat
   if(pbSgp(b)) return pbSgpBest(b,legs,nowMs,skip,avoid,K);
   const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2), nmax=single?1:Math.max(nmin,b.nmax||nmin), boost=(b.boost||0)/100, tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null;
@@ -3588,7 +3613,8 @@ function pbBest(b, legs, nowMs, skip, avoid, K){   // skip: leg sets (pbSig) ski
   const keyOf=new Map(pool.map(x=>[x,pbLegKey(x)])), useSkip=skip&&skip.size;
   return pbCombos(pool,nmin,nmax,ls=>{ if(useSkip&&skip.has(pbSig(ls))) return null; const ks=ls.map(x=>keyOf.get(x));
     if(block.size&&ks.some(k=>block.has(k))) return null; const same=bySize[ks.length]; if(same&&same.some(st=>ks.every(k=>st.has(k)))) return null;
-    const r=pbScore(b,ls); if(r&&K) r.score=pbValue(b,r)||r.ev*1e-6; return r; }, 8, K); }
+    const r=pbScore(b,ls); if(!r) return r; const op=pbOpp(ls).length>0; if(op){ r.opp=true; r.score=r.ev-PB_OPP_PTS/100; }   // an opposite leg only wins a clear EV gap
+    if(K) r.score=op?(pbBetFor(b,r)||0)*(r.ev-PB_OPP_PTS/100)||r.ev*1e-6:pbValue(b,r)||r.ev*1e-6; return r; }, 8, K); }
 // "15% boost at 4 legs · " on an escalator's bet, so the price shown is clear
 function pbBoostNote(b, best){ return pbEsc(b)&&best?(best.boostPct!=null?best.boostPct:pbBoostAt(b,best.legs.length))+"% boost at "+best.legs.length+" legs · ":""; }
 function pbStake(ev, pay, cap){ if(!(ev>0)||!(pay>1)) return null; const lim=Math.min(...[cap,maxBet].filter(x=>x>0)); let s=Math.min((bankroll||3500)*0.5*ev/(pay-1), lim);
@@ -3777,6 +3803,7 @@ function pbPickCard(x){
   c.append(el("div","sel",pbHead(b)));
   c.append(el("div","mu","Expires "+(b.expMs?azText(b.expMs,true):b.expires||"–")+(b.games.length?" · only "+pbGamesText(b):"")+(b.note?" · "+b.note:"")));
   c.append(pbLegList(b,best,()=>renderPicks()));
+  { const ob=pbOppBox(b,best,x.stake); if(ob) c.append(ob); }
   c.append(el("div","ok",pbBoostNote(b,best)+pbParText(b,best)+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(x.stake?pbBetWord(b)+x.stake+" · expected profit "+m2(best.ev*x.stake):"")+(best.capped?" · bet held to the $"+b.maxWin+" max extra winnings, so all of it gets the boost":"")));
   const r=el("div","row"), lg=el("button","btn","Log this bet"), sk=el("button","btn alt","Skip");
   lg.type=sk.type="button";
@@ -3820,6 +3847,7 @@ function pbCard(b, legs, now, planned){
   else if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):pbGameWhy(b,legs)||"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
   else { const stake=pbBetFor(b,best), good=best.ev*100>=pbBar(b), waitNow=good&&best.wait&&!pbWaitShow.has(b.row)&&!chosen;
     c.append(pbLegList(b,best,()=>renderPB()));
+    { const ob=pbOppBox(b,best,stake); if(ob) c.append(ob); }
     c.append(el("div",good?"ok":"mu",pbBoostNote(b,best)+pbParText(b,best)+"boosted "+amer(decToAmer(best.pay))+" · EV "+edgeTxt(best.ev*100)+(good&&stake?pbBetWord(b)+stake+" · expected profit "+m2(best.ev*stake):"")+(best.capped?" · bet held to the $"+b.maxWin+" max extra winnings, so all of it gets the boost":"")+(good?"":" (under your "+pbBar(b)+"% bar"+(pbSgp(b)?" for SGP boosts":"")+")")));
     // SGP boosts can be logged under the bar too (Dec 28 2026, Kyle: "How do I log these if I place them?"): real SGP prices are the test data
     if(waitNow){ c.append(el("div","wait",pbWaitText(b,best))); const r=el("div","row"), lg=el("button","btn alt","Log it today anyway"); lg.type="button";
