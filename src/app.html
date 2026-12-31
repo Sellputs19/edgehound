@@ -1340,6 +1340,7 @@ function applyData(d, fromPhone){
 }
 let loadRetry=0;
 async function load(force){
+  if(force) hLegsAt=0;   // Refresh also reads the legs of open parlays again
   loading=true; renderFresh();   // a "Saved" message stays up through the reload that follows it
   try{
     const t0=Date.now(), plan=wagersPlan(lastSnap,t0,force===true);
@@ -1873,7 +1874,7 @@ function openCard(w){
 // in profit W - H (W = the parlay's profit). Ride vs hedge is judged on Pinnacle's no-vig chance (Pinnacle_Lines, Shin, same as scan.py); when your line
 // or the hedge line isn't Pinnacle's, results are spread out normally around Pinnacle's line (EST_SD, same as the line estimate), which also
 // prices the middle (both bets win) or the gap (both lose).
-let hLegs=null, hLegsAt=0, hLegsBusy=false, hedgeForm=null; const hedgeIn={};
+let hLegs=null, hLegsErr=false, hLegsAt=0, hLegsBusy=false, hedgeForm=null; const hedgeIn={};
 function parseHedgeLegs(values){
   const by={}; (values||[]).forEach((r,i)=>{ if(!r) return; const row=num(r[0]); if(!row) return;
     (by[row]=by[row]||[]).push({prow:i+2, n:num(r[4]), book:String(r[2]||""), event:String(r[5]||""), sport:String(r[6]||"").toLowerCase(), matchup:String(r[7]||""), market:String(r[8]||"").trim(),
@@ -1882,8 +1883,9 @@ function parseHedgeLegs(values){
 }
 async function hedgeLegsLoad(force){
   if(hLegsBusy||!mcp||(!force&&hLegsAt&&Date.now()-hLegsAt<180e3)) return; hLegsBusy=true;
-  try{ hLegs=parseHedgeLegs(await get("Parlay_Legs!A2:S2000")); }catch(e){}
-  hLegsAt=Date.now(); hLegsBusy=false; renderOpen(); if(histWantsLegs){ histWantsLegs=false; renderHistory(); }
+  try{ hLegs=parseHedgeLegs(await get("Parlay_Legs!A2:S2000")); hLegsErr=false; hLegsAt=Date.now(); }
+  catch(e){ hLegsErr=true; hLegsAt=Date.now()-150e3; }   // boost picks hold while this fails (pbOpenLegSets); a failed read is tried again after 30 s, or on Refresh
+  hLegsBusy=false; renderOpen(); if(histWantsLegs){ histWantsLegs=false; renderHistory(); }
 }
 // {leg (the one left), legs, voided} for a parlay with saved legs, none lost and exactly one without a result; else null
 function hedgeState(w){
@@ -3510,7 +3512,10 @@ function pbLegKey(x){ return pbKeyOf(x.matchup,x.market,x.prop?"":x.sel,x.side,x
 // Wagers rows of bets placed from an escalator boost (Parlay_Boosts Y, written when the bet is logged); flat boosts may reuse their legs
 // (Dec 26 2026, Kyle: "will flat parlays still be able to use a game if it was part of an escalator? I would think it should")
 function pbEscRows(rows){ return new Set((rows||pbRows||[]).filter(b=>pbEsc(b)&&b.wrow>0).map(b=>b.wrow)); }
+// fail closed (Dec 31 2026, boost legs review): when the legs of your open parlays haven't loaded, or the last load failed, this answers null
+// and pbAssignRun holds every boost's suggestion, so a leg you already have riding is never treated as free
 function pbOpenLegSets(ws, legsBy, escRows){ const open=(ws||wagers||[]).filter(w=>w.result==="Pending"||!w.result), out=[], HL=legsBy||hLegs, er=escRows||pbEscRows();
+  if(!legsBy&&(hLegsErr||!HL)&&open.some(w=>/^parlay$/i.test(String(w.market||"").trim()))) return null;
   open.forEach(w=>{ const ls=HL&&HL[w.row]; let s=null;
     if(ls&&ls.some(l=>/^loss$/i.test(l.result))) return;   // a parlay with a lost leg is already dead, so its other legs are free to use again (Kyle, Dec 26)
     if(ls&&ls.length) s=new Set(ls.map(l=>pbKeyOf(l.matchup,l.market,l.sel,l.side,l.sel)));
@@ -3554,13 +3559,14 @@ function pbWaitText(b, best){ const wt=best.wait;
   return "Wait, better chances before "+pbWaitDay(wt)+". Today's bet is EV "+edgeTxt(best.ev*100)+"; with time left this boost should hold out for "+edgeTxt(wt.pct)+" or more ("+
     (wt.n?"the middle EV of your last "+wt.n+" "+(pbSgp(b)?"SGP":"boost")+" bets":"your "+pbBar(b)+"% bar plus "+PB_WAIT_PTS+" points, until you've logged more boost bets")+"). Boosts that expire sooner get first pick of today's games."; }
 // the search takes a moment on a phone, so the app keeps its last answer while nothing it reads has changed (same minute)
-let pbMemo=null;
+let pbMemo=null, pbHeldNow=false;
 function pbAssign(boosts, legs, now, useSkips, ws, legsBy, escRows){
   if(ws||legsBy||escRows) return pbAssignRun(boosts,legs,now,useSkips,ws,legsBy,escRows);
-  const key=[useSkips?1:0, boosts.map(b=>b.row+":"+b.status).join(","), legs.length, Math.floor(now/60e3), JSON.stringify(pbPins), JSON.stringify(pbNoLegs), Object.keys(pbSkips).join("~"), BARS.parlayMin, maxBet, bankroll].join("|");
+  const key=[useSkips?1:0, hLegsErr?1:0, (queue||[]).map(q=>q.id).join(","), boosts.map(b=>b.row+":"+b.status).join(","), legs.length, Math.floor(now/60e3), JSON.stringify(pbPins), JSON.stringify(pbNoLegs), Object.keys(pbSkips).join("~"), BARS.parlayMin, maxBet, bankroll].join("|");
   const m=pbMemo; if(m&&m.key===key&&m.rows===pbRows&&m.pin===boostPinRows&&m.props===pbProps&&m.w===wagers&&m.h===hLegs) return m.out;
   const out=pbAssignRun(boosts,legs,now,useSkips); pbMemo={key, rows:pbRows, pin:boostPinRows, props:pbProps, w:wagers, h:hLegs, out}; return out; }
 function pbAssignRun(boosts, legs, now, useSkips, ws, legsBy, escRows){ const openSets=pbOpenLegSets(ws,legsBy,escRows), out=new Map(), taken=[], flat=[];
+  if(openSets===null){ boosts.forEach(b=>out.set(b.row,null)); out.held=true; return out; }   // open bets unknown: no suggestions
   boosts.forEach(b=>{ const pin=pbPinned(b,legs,now);
     if(pin){ out.set(b.row,pin); if(!pbEsc(b)&&pin.ev*100>=BARS.parlayMin) taken.push(new Set(pin.legs.map(pbLegKey))); }
     else if(pbEsc(b)){ const r=pbBest(b,legs,now,useSkips?pbSkipSet(b):null,openSets), wt=pbWait(b,now);
@@ -3648,7 +3654,7 @@ function pbOppBox(b, best, stake){
   return d; }
 function pbBest(b, legs, nowMs, skip, avoid, K){   // skip: leg sets (pbSig) skipped on Picks, left out so the next best use of the boost comes up; avoid: leg-key sets not to repeat
   if(pbSgp(b)) return pbSgpBest(b,legs,nowMs,skip,avoid,K);
-  const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2), nmax=single?1:Math.max(nmin,b.nmax||nmin), boost=(b.boost||0)/100, tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null;
+  const single=b.kind==="single", nmin=single?1:Math.max(2,b.nmin||2), nmax=single?1:Math.max(nmin,b.nmax||nmin), tot=b.mtot!=null&&Math.abs(b.mtot)>=100?toDec(b.mtot):null;
   const no=new Set(pbNoLegs[pbSkipKey(b)]||[]), pool=pbLegsFor(b,legs,nowMs).filter(x=>!no.size||!no.has(pbLegKey(x)));
   // the open-bet checks of pbLegsOk, set up once for speed: legs not to share (flat boosts) and open bets by size (never the exact same bet)
   const A=avoid||[], block=new Set(), bySize={}, esc=pbEsc(b); A.forEach(st=>{ if(!esc&&!st.free) st.forEach(k=>block.add(k)); if(st.open) (bySize[st.size]||(bySize[st.size]=[])).push(st); });
@@ -3753,7 +3759,8 @@ function renderPB(){
     [["all","All books"]].concat(pbBooks).forEach(([v,t])=>{ const o=el("option",null,t); o.value=v; s.append(o); }); s.value=pbFBook;
     s.onchange=()=>{ pbFBook=s.value; store.set("pbBook",pbFBook); pbLog=null; renderPB(); const n=$("#pb-f-book"); if(n) n.focus(); };
     l.append(s); fl.append(l); box.append(fl); }
-  const plan=legs.length?pbAssign(open,legs,now,false):new Map();
+  const plan=legs.length?pbAssign(open,legs,now,false):new Map(); pbHeldNow=!!plan.held;
+  if(pbHeldNow) box.append(el("p","neg",hLegsErr?"The legs of your open parlays couldn't be read just now, so boost suggestions are held: without them a suggestion could repeat a leg you already have riding. Tap Refresh to try again.":"Checking the legs of your open parlays before suggesting bets…"));
   // dollars first (Dec 27 2026): boosts whose bet is worth the most expected profit on top, then the rest by soonest expiry
   const worth=b=>{ const r=plan.get(b.row); if(!r||!(r.ev*100>=pbBar(b))) return 0; const st=pbBetFor(b,r); return st?r.ev*st:0; };
   const shown=open.filter(b=>pbFBook==="all"||bookKey(b.book)===pbFBook).sort((x,y)=>worth(y)-worth(x)||(x.expMs||Infinity)-(y.expMs||Infinity)||x.row-y.row);
@@ -3830,7 +3837,8 @@ function pbLegList(b, best, redraw){
   if(tap.size){ const r=el("div","row"), go=el("button","btn alt","Find new "+(tap.size===1?"leg":tap.size+" legs")), cl=el("button","btn alt","Clear"), m=el("div","mu");
     go.type=cl.type="button"; cl.onclick=()=>{ tap.clear(); redraw(); };
     go.onclick=()=>{ const now=Date.now(), legs=pbAllLegs(), others=(pbRows||[]).filter(o=>o.row!==b.row&&pbIsOpen(o,now)), plan=pbAssign(others,legs,now,true);
-      const avoid=pbOpenLegSets(); if(!pbEsc(b)) others.forEach(o=>{ const v=plan.get(o.row); if(v&&!pbEsc(o)&&v.ev*100>=BARS.parlayMin) avoid.push(new Set(v.legs.map(pbLegKey))); });
+      const avoid=pbOpenLegSets(); if(!avoid){ m.textContent="Your open parlays' legs couldn't be checked yet, so no new leg is suggested. Tap Refresh and try again."; return; }
+      if(!pbEsc(b)) others.forEach(o=>{ const v=plan.get(o.row); if(v&&!pbEsc(o)&&v.ev*100>=BARS.parlayMin) avoid.push(new Set(v.legs.map(pbLegKey))); });
       const nb=pbSorted(pbSwapFind(b,legs,now,best,tap,avoid));
       if(!nb){ m.textContent="No other leg fits this boost right now without repeating one of your bets."; return; }
       pbNoLegs[key]=[...new Set((pbNoLegs[key]||[]).concat(best.legs.filter((x,j)=>tap.has(j)).map(pbLegKey)))]; store.set("pbNoLegs",pbNoLegs);
@@ -3886,7 +3894,8 @@ function pbCard(b, legs, now, planned){
   // while Log this bet is open, show the exact bet it logs (Dec 26 2026, Kyle: a 4-leg bet picked on Picks opened here as the 3-leg best,
   // because Picks leaves out skipped bets and this card didn't)
   const chosen=pbLog&&pbLog.row===b.row&&pbLog.best?pbLog.best:null, best=chosen||(planned!==undefined?planned:(legs.length?pbBest(b,legs,now):null));
-  if(!best&&legs.length&&pbBest(b,legs,now)) c.append(el("div","mu","Its best bets would repeat one of your open bets or the pick for another of your boosts, and nothing different fits right now. The next scan checks again."));
+  if(!best&&pbHeldNow) c.append(el("div","mu","Held until your open parlays' legs can be checked."));
+  else if(!best&&legs.length&&pbBest(b,legs,now)) c.append(el("div","mu","Its best bets would repeat one of your open bets or the pick for another of your boosts, and nothing different fits right now. The next scan checks again."));
   else if(!best){ c.append(el("div","mu",b.bestNow&&!legs.length?"Last scan's best: "+b.bestNow+(b.bestEv!=null?", EV "+edgeTxt(b.bestEv):""):pbGameWhy(b,legs)||"Nothing at "+b.book+" fits this boost right now. The next scan checks again.")); }
   else { const stake=pbBetFor(b,best), good=best.ev*100>=pbBar(b), waitNow=good&&best.wait&&!pbWaitShow.has(b.row)&&!chosen;
     c.append(pbLegList(b,best,()=>renderPB()));
