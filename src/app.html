@@ -2957,7 +2957,7 @@ function statsOverview(box, m){
   box.append(el("h2",null,"Your edge"));
   box.append(el("p","sub","Every scan pick graded as a flat 1-unit bet, counting "+which.toLowerCase()+" picks logged since "+since+" (set on your Edge tab). Avg CLV and beat close are the steadiest signs."));
   if(edge.sections["Overall"]) box.append(tableOf(edge.sections["Overall"],[["Picks","label"],["Avg CLV","clv",1],["Beat close","beat"],["Units","units",1],["ROI","roi",1]]));
-  if(edge.sections["By rule"]){ box.append(el("h2",null,"By rule")); box.append(el("p","sub","Your alerts now follow Rule B (all bet types), with soccer moneylines up to +300 and no theScore. Highlighted: the rule you picked on the Picks tab."));
+  if(edge.sections["By rule"]){ box.append(el("h2",null,"By rule")); box.append(el("p","sub","Your alerts now follow Rule B (all bet types), with soccer moneylines up to +300 and no theScore. Highlighted: the rule you picked on the Picks tab."+(edge.sections["By rule"].some(r=>/^Telegram alerts/i.test(r.label))?" Telegram alerts sent are the picks your phone actually got, under the alert rules as they were each day, graded at the book and price the alert named.":"")));
     box.append(tableOf(edge.sections["By rule"],[["Rule","label"],["Picks","graded"],["Avg CLV","clv",1],["Units","units",1],["ROI","roi",1]],r=>new RegExp("^Rule "+(rule==="tg"?"B":rule)+"\\b").test(r.label))); }
   if(edge.sections["By sport"]){ const d=el("details"); d.append(el("summary",null,"By sport")); d.append(tableOf(edge.sections["By sport"],[["Sport","label"],["Picks","graded"],["Avg CLV","clv",1],["Units","units",1],["ROI","roi",1]])); box.append(d); }
   box.append(el("p","mu stmore","Charts and the edge timing map are under Charts and Timing above."));
