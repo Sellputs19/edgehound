@@ -30,6 +30,11 @@ const w=dom.window, sleep=ms=>new Promise(r=>setTimeout(r,ms));
   // sport and game filters
   r=w.nsFind(Object.assign({},o,{sports:"NFL"}),legs,now); a.strictEqual(JSON.stringify(r.straight.map(x=>x.legs[0].sel)),JSON.stringify(["Home g6"]),"sport filter");
   r=w.nsFind(Object.assign({},o,{game:"home g4"}),legs,now); a.strictEqual(JSON.stringify(r.straight.map(x=>x.legs[0].sel)),JSON.stringify(["Home g4"]),"game filter");
+  r=w.nsFind(Object.assign({},o,{ev:"g4"}),legs,now); a.strictEqual(JSON.stringify(r.straight.map(x=>x.legs[0].sel)),JSON.stringify(["Home g4"]),"picked game filter");
+  // tap-to-pick lists: sports and games at that book, soonest game first, with Any first
+  { const ch=w.nsChoices(legs,"FanDuel","",now); a.strictEqual(ch.sports[0][0],"","any sport first"); a.ok(ch.sports.some(x=>x[0]==="nfl")&&ch.sports.some(x=>x[0]==="nba"),"sports listed");
+    a.strictEqual(ch.games[0][0],"","any game first"); a.ok(ch.games.length>2,"games listed");
+    const nf=w.nsChoices(legs,"FanDuel","nfl",now); a.ok(nf.games.slice(1).every(x=>legs.some(l=>String(l.event)===x[0]&&l.sport==="nfl")),"sport narrows games"); }
   // minimum odds for the whole bet
   r=w.nsFind(Object.assign({},o,{mlo:-150}),legs,now); a.ok(!r.straight.some(x=>x.legs[0].sel==="Home g1"),"-300 is under a -150 minimum");
   // parlays allowed: legs from different games, and the best parlay beats the best straight bet here

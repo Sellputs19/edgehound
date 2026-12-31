@@ -4130,9 +4130,9 @@ function nsStake(o, ls){ let s=o.max; if(ls.length===1&&!ls[0].prop){ const x=ls
   return s>0?Math.round(s*100)/100:null; }
 // o = {book, max, sports, game, types: "straight" | "parlay" | "sgp", mlo (whole bet's minimum odds), bv (0-1)}
 function nsFind(o, legs, now){
-  const words=nsWords(o.game), lo=o.mlo!=null&&Math.abs(o.mlo)>=100?toDec(o.mlo):null, hr=bookKey(o.book)==="hardrock";
+  const words=nsWords(o.game), evOk=x=>!o.ev||String(x.event)===String(o.ev), lo=o.mlo!=null&&Math.abs(o.mlo)>=100?toDec(o.mlo):null, hr=bookKey(o.book)==="hardrock";
   const b={book:o.book, sports:o.sports||"", kind:"single", bets:"both", boost:0, nmin:1, nmax:1, games:[], row:null};
-  const pool=pbLegsFor(b,legs,now).filter(x=>!x.sgpOnly&&nsGameOk(words,x)&&(!hr||(!x.prop&&hrOk({book:o.book,sport:x.sport,market:x.market,price:x.us}))));
+  const pool=pbLegsFor(b,legs,now).filter(x=>!x.sgpOnly&&evOk(x)&&nsGameOk(words,x)&&(!hr||(!x.prop&&hrOk({book:o.book,sport:x.sport,market:x.market,price:x.us}))));
   const score=ls=>{ const pf=ls.reduce((t,x)=>t*pbFair(x),1), pd=ls.reduce((t,x)=>t*x.dec,1); if(lo&&pd<lo-1e-9) return null; const ev=nsEv(pf,pd,o.bv); return {score:ev, ev, pf, pd}; };
   const done=r=>{ const st=nsStake(o,r.legs); return Object.assign(r,{stake:st, value:st?r.ev*st:null, opp:pbOpp(r.legs)}); };
   const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
@@ -4140,7 +4140,7 @@ function nsFind(o, legs, now){
   let parlay=[], sgp=[];
   if(o.types!=="straight"){ parlay=(pbCombos(pool,2,4,score,4,NS_SHOW)||[]).map(done); }
   if(o.types==="sgp"&&!hr){ const b2=Object.assign({},b,{kind:"sgp", nmin:2, nmax:3});
-    sgp=(pbSgpBest(b2,legs.filter(x=>nsGameOk(words,x)),now,null,[],40)||[]).map(r=>{ if(lo&&r.pd<lo-1e-9) return null; const ev=nsEv(r.pf,r.pd,o.bv); return done(Object.assign({},r,{score:ev, ev, guess:true})); })
+    sgp=(pbSgpBest(b2,legs.filter(x=>evOk(x)&&nsGameOk(words,x)),now,null,[],40)||[]).map(r=>{ if(lo&&r.pd<lo-1e-9) return null; const ev=nsEv(r.pf,r.pd,o.bv); return done(Object.assign({},r,{score:ev, ev, guess:true})); })
       .filter(Boolean).sort((p,q)=>q.ev-p.ev).slice(0,2); }
   return {straight, parlay, sgp, n:pool.length}; }
 function nsOptCard(o, r, kind, i){
@@ -4175,27 +4175,39 @@ function nsLogForm(o, r, sgp){
       busy=false; nsLog=null; pbMsg=res.queued?"No sweat bet saved on this phone; it goes to Wagers when you're back online.":"Logged the no sweat bet at "+o.book+": "+(r.legs.length===1?pbLegText(r.legs[0]).replace(/ [+-]\d+$/,""):r.legs.length+" legs")+" at "+amer(a)+", "+m2(st)+"."+(res.legsOk===false?" "+res.legsNote:""); renderPB(); load(); }
     catch(e){ busy=false; msg.textContent=errText(e); save.disabled=false; } };
   return f; }
+// tap-to-pick Sport and Game (Dec 31 2026, Kyle: "Can you make the sport and games options where I can just click instead of typing something in?"):
+// the sports and games that book has prices for, starting in 10+ minutes, soonest game first
+function nsChoices(legs, book, sport, now){ const k=bookKey(book), at=(legs||[]).filter(x=>bookKey(x.book)===k&&x.startMs&&x.startMs-now>=10*60e3);
+  const codes=[...new Set(at.map(x=>String(x.sport||"").toLowerCase()).filter(Boolean))].sort((a,b)=>tag(a).localeCompare(tag(b)));
+  const sports=[["","Any sport"]].concat(codes.map(c=>[c,tag(c)])); if(codes.filter(c=>TG_SOCCER.includes(c)).length>1) sports.push(["soccer","Soccer (all leagues)"]);
+  const ev={}; at.filter(x=>!sport||pbSportFits([sport],x.sport)).forEach(x=>{ const e=String(x.event); const g=ev[e]; if(!g||(g.prop&&!x.prop)) ev[e]={startMs:x.startMs, matchup:x.matchup, prop:x.prop}; });
+  const games=[["","Any game"]].concat(Object.entries(ev).sort((p,q)=>p[1].startMs-q[1].startMs).slice(0,80).map(([e,g])=>[e,(g.matchup||"Game")+pbLegWhen(g)]));
+  return {sports, games}; }
+function nsFill(sel, opts, cur){ sel.textContent=""; opts.forEach(([v,t])=>{ const o=el("option",null,t); o.value=v; sel.append(o); }); sel.value=opts.some(o=>o[0]===cur)?cur:""; }
 function nsCard(legs, now){
   const c=el("div","card"); c.id="ns-card"; c.append(el("div","sel","Best use of a no sweat bet"));
   c.append(el("p","mu","For an offer that refunds a losing bet as a bonus bet. Pick the book and what the offer allows, and I'll rank what's worth the most."));
   const f=el("div","log"), bk=el("select"); BOOKS.forEach(x=>{ const op=el("option",null,x); op.value=x; bk.append(op); }); bk.value=nsSet.book&&BOOKS.includes(nsSet.book)?nsSet.book:BOOKS[0]; bk.id="ns-book";
   const lb=el("label",null,"Book"); lb.append(bk);
-  const mx=inp("Most it refunds ($)",nsSet.max||"","decimal"), sp=inp("Sport (blank = any)",nsSet.sports||"",false), gm=inp("Game or team (blank = any)",nsSet.game||"",false);
-  sp.querySelector("input").inputMode="text"; sp.querySelector("input").placeholder="like NBA or soccer"; gm.querySelector("input").inputMode="text"; gm.querySelector("input").placeholder="like Lakers";
+  const mx=inp("Most it refunds ($)",nsSet.max||"","decimal"), spS=el("select"), gmS=el("select"), sp=el("label",null,"Sport"), gm=el("label","full","Game");
+  spS.id="ns-sport"; gmS.id="ns-game"; sp.append(spS); gm.append(gmS);
+  const fillPicks=()=>{ const ch=nsChoices(legs,bk.value,spS.value||nsSet.sports,now); nsFill(spS,ch.sports,spS.options.length?spS.value:nsSet.sports);
+    nsFill(gmS,nsChoices(legs,bk.value,spS.value,now).games,gmS.options.length?gmS.value:nsSet.ev); };
+  fillPicks();
   const ty=bSel("ns-types","The offer allows",[["straight","Straight bets only"],["parlay","Straight bets or parlays"],["sgp","Straight bets, parlays or SGPs"]],nsSet.types||"straight","full");
   const mo=inp("Minimum odds (if the offer has one)",nsSet.mlo||"","decimal",true), bvI=inp("A bonus bet is worth (% of face)",nsSet.bv||"","decimal");
-  mx.querySelector("input").id="ns-max"; sp.querySelector("input").id="ns-sport"; gm.querySelector("input").id="ns-game"; mo.querySelector("input").id="ns-mlo"; bvI.querySelector("input").id="ns-bv";
+  mx.querySelector("input").id="ns-max"; mo.querySelector("input").id="ns-mlo"; bvI.querySelector("input").id="ns-bv";
   f.append(lb,mx,sp,gm,ty,mo,bvI); c.append(f);
   const out=el("div"); out.id="ns-out"; c.append(out);
   const run=()=>{ out.textContent="";
-    nsSet={book:bk.value, max:val(mx), sports:val(sp), game:val(gm), types:ty.querySelector("select").value, mlo:val(mo), bv:val(bvI)}; store.set("nsSet",nsSet);
+    nsSet={book:bk.value, max:val(mx), sports:spS.value, ev:gmS.value, types:ty.querySelector("select").value, mlo:val(mo), bv:val(bvI)}; store.set("nsSet",nsSet);
     const BV=nsBv(nsSet.bv), h=BV.h;
     bvI.querySelector("input").placeholder=String(Math.round(BV.v*100));
     out.append(el("p","mu",BV.from==="typed"?"Using your "+Math.round(BV.v*100)+"% for a bonus bet's worth.":BV.from==="history"?"A bonus bet counts as "+Math.round(BV.v*100)+"% of its face, what your "+h.n+" settled bonus bets returned.":
       "A bonus bet counts as "+NS_BV+"% of its face, about what one keeps at longer prices"+(h?". Your "+h.n+" settled bonus "+(h.n===1?"bet has":"bets have")+" returned "+h.pct+"% so far, too few to go by":"")+"."));
     const max=num(nsSet.max); if(!(max>0)){ out.append(el("p","sub","Enter the most the offer refunds.")); return; }
     if(!legs.length){ out.append(el("p","mu","Loading prices…")); return; }
-    const o={book:bk.value, max, sports:nsSet.sports, game:nsSet.game, types:nsSet.types, mlo:num(nsSet.mlo), bv:BV.v};
+    const o={book:bk.value, max, sports:nsSet.sports, ev:nsSet.ev, types:nsSet.types, mlo:num(nsSet.mlo), bv:BV.v};
     const r=nsFind(o,legs,now); nsFound={o,r};
     if(!r.straight.length&&!r.parlay.length&&!r.sgp.length){ out.append(el("p","mu","Nothing at "+o.book+" fits that right now. I can only price games and NBA props Pinnacle prices that start in 10+ minutes"+(bookKey(o.book)==="hardrock"?", and Hard Rock only where its cap lets you bet $"+HR_MIN_STAKE+"+":"")+".")); return; }
     const top=[["straight",r.straight[0]],["parlay",r.parlay[0]],["sgp",r.sgp[0]]].filter(x=>x[1]).sort((p,q)=>q[1].ev-p[1].ev);
@@ -4205,8 +4217,10 @@ function nsCard(legs, now){
     if(o.types!=="straight") sec("Parlays",r.parlay,"parlay");
     if(o.types==="sgp") sec(bookKey(o.book)==="hardrock"?"":"Same game parlays (estimated prices)",r.sgp,"sgp");
     out.append(el("p","mu","Value assumes you bet the full refund amount. Longer prices get more from the refund but win less often, so check the chance to win too."+(bookKey(o.book)==="hardrock"&&o.types==="sgp"?" No SGPs at Hard Rock: its caps are too low.":""))); };
-  [bk,ty.querySelector("select")].forEach(x=>x.addEventListener("change",()=>{ nsLog=null; run(); }));
-  [mx,sp,gm,mo,bvI].forEach(x=>x.querySelector("input").addEventListener("input",()=>{ nsLog=null; run(); }));
+  bk.addEventListener("change",()=>{ nsLog=null; fillPicks(); run(); });
+  spS.addEventListener("change",()=>{ nsLog=null; nsFill(gmS,nsChoices(legs,bk.value,spS.value,now).games,gmS.value); run(); });
+  [ty.querySelector("select"),gmS].forEach(x=>x.addEventListener("change",()=>{ nsLog=null; run(); }));
+  [mx,mo,bvI].forEach(x=>x.querySelector("input").addEventListener("input",()=>{ nsLog=null; run(); }));
   run();
   return c; }
 function boostSearch(){
