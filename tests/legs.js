@@ -99,7 +99,8 @@ const spans=r=>{ const t=$("#ptitle-"+r); return t?[...t.querySelectorAll("span"
     mcp.callTool=old; }
   { // History cards get the same Show legs list (open bets show there too under All)
     w.document.querySelector("#t-hist").click(); await new Promise(r=>setTimeout(r,300));
-    const s=w.document.querySelector("#h-frame"); s.value="month"; s.dispatchEvent(new w.Event("change",{bubbles:true})); await new Promise(r=>setTimeout(r,100)); w.document.querySelectorAll("#hist details:not(.legs)").forEach(x=>{ x.open=true; x.dispatchEvent(new w.Event("toggle")); }); await new Promise(r=>setTimeout(r,100));
+    const s=w.document.querySelector("#h-frame"); s.value="m3";   // last 3 months, not current month: the fixture bets are from December, so "month" found none in January (Jan 1 2027)
+    s.dispatchEvent(new w.Event("change",{bubbles:true})); await new Promise(r=>setTimeout(r,100)); w.document.querySelectorAll("#hist details:not(.legs)").forEach(x=>{ x.open=true; x.dispatchEvent(new w.Event("toggle")); }); await new Promise(r=>setTimeout(r,100));
     const n=w.document.querySelectorAll("#hist details.legs").length; console.log("HIST LEGS BOXES:",n); a.ok(n>=1,"History cards show legs"); }
   if(errs.length){ console.log("ERRORS",errs); process.exit(1); }
   console.log("LEGS TEST OK"); process.exit(0);

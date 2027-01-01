@@ -1440,6 +1440,7 @@ function renderPicks(){
       else box.append(el("div","mu focusnote","The game for the pick in your alert has started."));
     } else if(!f&&fresh) box.append(el("div","mu focusnote","The pick from your alert isn't in the newest scan yet. Tap Refresh in a minute."));
   }
+  if(bnpSection(box)) box.append(el("h2",null,"Picks"));   // bonus bets you have left, and the best use of each, above the picks (Jan 1 2027)
   if(!list.length) box.append(pickEmpty());
   else sortPicks(list).forEach(p=>box.append(pickCard(p)));
   if(rule==="tg") pbPicksSection(box,false);   // boost bets are alerted too, so they show with your Telegram alerts
@@ -3872,7 +3873,7 @@ function pbPickCard(x){
   return c;
 }
 // redraw Picks once the boost data it waited for has loaded, or failed (so an error shows instead of "Loading" forever)
-function pbPicksRefresh(){ if(pbPicksWant&&(pbPicksOnly||rule==="tg")&&!pbBusy&&!boostPinBusy&&((pbRows&&boostPinRows)||pbErr||boostPinErr)){ pbPicksWant=false; renderRules(); renderPicks(); } }
+function pbPicksRefresh(){ if(((pbPicksWant&&(pbPicksOnly||rule==="tg"))||bnpWant)&&!pbBusy&&!boostPinBusy&&((pbRows&&boostPinRows)||pbErr||boostPinErr)){ pbPicksWant=false; bnpWant=false; renderRules(); renderPicks(); } }   // bnpWant: the bonus bet cards on Picks wait for prices too
 // Log this bet on Picks opens that exact boost (Dec 29 2026, Kyle: "when I press log bet from the pick tab ... take me to the actual boost on
 // the boost tab? Right now it just defaults to the top of boosts"): before, the tab's link scroll (hashchange) put the page back at the top
 // after the jump, and a Sportsbook filter could hide the boost. Now the filter opens up if it would hide it, the page scrolls to the boost's
@@ -4123,6 +4124,83 @@ function pbBonusCard(legs, now){
   [bk,amt.querySelector("input"),lg.querySelector("select")].forEach(x=>{ x.addEventListener("change",run); x.addEventListener("input",run); }); run();
   return c;
 }
+// ---- Bonus bets on the Picks tab (Jan 1 2027, Kyle: "When i have bonus bets like this, can we have the picks section suggest the best use of
+// them?"). One card for each book with bonus bet money left (Stats > Money > Bonus bets by book, so lost no sweat refunds count too). A bonus bet
+// doesn't pay back its stake, so what it's worth in cash is chance to win x (decimal - 1): per $1 of bonus, the cash you keep on average. Chances
+// are Pinnacle no-vig (pbFair, the same as boosts and no sweat bets); prices are that book's from the last scan (Pinnacle_Lines main lines, and
+// Props_Lines for NBA props). Prices longer than +1100 are left out, for straight bets and parlays alike, as on the Boost tab's bonus card.
+// Log it saves the bet with its bonus part on Wagers Z (Stake Type Bonus when it's all bonus), so the bonus table and Stats count it.
+// App only: no scan or alert change.
+const BNP_SHOW=3, BNP_MAXDEC=12;
+let bnpOpen={}, bnpLog=null, bnpWant=false, bnpMsg="";
+function bnpStake(book, amt, ls){ let s=amt; if(ls.length===1&&!ls[0].prop){ const x=ls[0]; s=capStake(s,book,x.sport,x.us,x.market);
+    if(bookKey(book)==="hardrock"){ const m=hrMax({book,sport:x.sport,market:x.market,price:x.us}); if(m!=null) s=Math.min(s,Math.floor(m)); } }
+  return s>0?Math.round(s*100)/100:null; }
+// the best straight bets (up to BNP_SHOW) and the best 2- or 3-leg parlay at that book, each with its cash value per $1 and in dollars
+function bnpFind(book, amt, legs, now){
+  const hr=bookKey(book)==="hardrock", b={book, sports:"", kind:"single", bets:"both", boost:0, nmin:1, nmax:1, games:[], row:null};
+  const pool=pbLegsFor(b,legs,now).filter(x=>!x.sgpOnly&&x.dec<=BNP_MAXDEC&&(!hr||(!x.prop&&hrOk({book,sport:x.sport,market:x.market,price:x.us}))));
+  const score=ls=>{ const pf=ls.reduce((t,x)=>t*pbFair(x),1), pd=ls.reduce((t,x)=>t*x.dec,1); if(pd>BNP_MAXDEC+1e-9) return null; const v=pf*(pd-1); return {score:v, v, pf, pd}; };
+  const done=r=>{ const st=bnpStake(book,amt,r.legs); return Object.assign(r,{stake:st, cash:st?r.v*st:null, opp:pbOpp(r.legs)}); };
+  const best={}; pool.forEach(x=>{ const k=x.event+"|"+x.market+"|"+x.sel; if(!best[k]||x.dec>best[k].dec) best[k]=x; });
+  const straight=Object.values(best).map(x=>{ const r=score([x]); return r?done(Object.assign({legs:[x]},r)):null; }).filter(Boolean).sort((p,q)=>q.v-p.v).slice(0,BNP_SHOW);
+  const parlay=hr?[]:(pbCombos(pool,2,3,score,3,1)||[]).map(done);
+  return {straight, parlay, n:pool.length}; }
+function bnpBooks(){ const cr=bonusAll(); if(!cr.length) return []; return bonusBalances(cr,wagers,bonusToday()).filter(b=>b.left>=1); }
+function bnpWho(r){ return r.legs.length===1?pbLegText(r.legs[0]):r.legs.length+"-leg parlay "+amer(decToAmer(r.pd)); }
+function bnpLine(r, amt){ return "Wins "+Math.round(r.pf*100)+"% of the time · keeps about "+Math.round(r.v*100)+"% of a bonus bet"+(r.stake?" (≈ "+m2(r.cash)+" cash on "+m2(r.stake)+")":""); }
+function bnpOpt(bb, r, kind, i, top){
+  const d=el("div",top?null:"pbleg"), id=bb.key+"|"+kind+"|"+i, one=r.legs.length===1;
+  if(top) d.append(el("div","sel",bnpWho(r)));
+  else d.append(el("b",null,bnpWho(r)));
+  if(one) d.append(el("div","mu",(r.legs[0].prop?"":r.legs[0].matchup)+pbLegWhen(r.legs[0])));
+  else r.legs.forEach(x=>d.append(el("div","mu","• "+pbLegText(x)+(x.prop?"":" ("+x.matchup+")")+pbLegWhen(x))));
+  d.append(el("div",top?"ok":"mu",bnpLine(r,bb.left)));
+  if(r.stake&&r.stake<bb.left) d.append(el("div","mu",bb.book+"'s limit holds this bet to "+m2(r.stake)+" of your "+m2(bb.left)+"."));
+  if(r.opp&&r.opp.length) d.append(el("div","mu","Goes against an open bet of yours ("+r.opp.map(x=>x.w?x.w.sel+" at "+x.w.book:"").filter(Boolean).join(", ")+")."));
+  const row=el("div","row"), lg=el("button","btn"+(top?"":" alt"),"Log it"); lg.type="button"; lg.onclick=()=>{ bnpLog=bnpLog===id?null:id; bnpMsg=""; renderPicks(); const f=$("#bnp-odds"); if(f) f.focus(); };
+  row.append(lg); d.append(row);
+  if(bnpLog===id) d.append(bnpLogForm(bb,r));
+  return d; }
+function bnpLogForm(bb, r){
+  const f=el("form","log"), odds=inp("Odds you got",String(amer(decToAmer(r.pd))),"decimal",true), stake=inp("Bonus bet ($)",String(r.stake||bb.left),"decimal");
+  odds.querySelector("input").id="bnp-odds"; stake.querySelector("input").id="bnp-stake";
+  const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Log to Wagers"), cancel=el("button","btn alt","Cancel");
+  save.type="submit"; cancel.type="button"; cancel.onclick=()=>{ bnpLog=null; renderPicks(); }; row.append(save,cancel);
+  const live=el("p","full"), oi=odds.querySelector("input"), si=stake.querySelector("input");
+  const recheck=()=>{ const a=num(oi.value), st=num(si.value); live.textContent=""; if(!(a&&Math.abs(a)>=100)) return; const v=r.pf*(toDec(a)-1);
+    live.className="full mu"; live.textContent="At "+amer(a)+": keeps about "+Math.round(v*100)+"% of a bonus bet"+(st>0?" (≈ "+m2(v*Math.min(st,bb.left))+" cash on "+m2(Math.min(st,bb.left))+" of bonus)":"")+"."+(st>bb.left+0.004?" Only "+m2(bb.left)+" of it is bonus; the other "+m2(st-bb.left)+" is your cash.":""); };
+  oi.addEventListener("input",recheck); si.addEventListener("input",recheck); recheck();
+  f.append(odds,stake,live,el("p","mu full","Logged on Wagers as a bonus bet, so "+bb.book+"'s bonus balance under Stats > Money goes down by it."+(r.legs.length>1?" Each leg is saved so its close and result are tracked.":"")),msg,row);
+  f.onsubmit=async ev=>{ ev.preventDefault(); if(busy) return; const a=num(val(odds)), st=num(val(stake));
+    if(!(a&&Math.abs(a)>=100)){ msg.textContent="Enter odds like +300."; return; } if(!(st>0)){ msg.textContent="Enter the bonus bet amount."; return; }
+    const bon=Math.round(Math.min(st,bb.left)*100)/100;
+    busy=true; save.disabled=true; msg.textContent="Saving…";
+    try{ const res=await pbSaveBet({book:bb.book, boost:0, kind:r.legs.length>1?"parlay":"single", row:null}, r.legs, a, st, bon);
+      busy=false; bnpLog=null; bnpMsg=res.queued?"Bonus bet saved on this phone; it goes to Wagers when you're back online.":"Logged the "+m2(bon)+" bonus bet at "+bb.book+": "+(r.legs.length===1?pbLegText(r.legs[0]).replace(/ [+-]\d+$/,""):r.legs.length+"-leg parlay")+" at "+amer(a)+"."+(res.legsOk===false?" "+res.legsNote:""); renderPicks(); load(); }
+    catch(e){ busy=false; msg.textContent=errText(e); save.disabled=false; } };
+  return f; }
+function bnpSection(box){
+  const bal=bnpBooks(); if(!bal.length&&!bnpMsg) return false;
+  box.append(el("h2",null,"Use your bonus bets"));
+  if(bnpMsg) box.append(el("p","ok",bnpMsg));
+  if(!bal.length) return true;
+  if(!boostPinRows){ if(boostPinErr){ box.append(el("p","mu","Prices for your bonus bets couldn't load: "+boostPinErr)); return true; }
+    bnpWant=true; if(!pbRows&&!pbBusy) pbLoad(); else boostLoadPin(); box.append(el("p","mu","Loading prices for your bonus bets…")); return true; }
+  if(!pbRows&&!pbBusy&&!pbErr){ bnpWant=true; pbLoad(); }   // NBA props come with the boost data
+  const now=Date.now(), legs=pbAllLegs();
+  bal.forEach(bb=>{ const c=el("div","card bnpick"), r=bnpFind(bb.book,bb.left,legs,now), top=r.straight[0], alts=r.straight.slice(1).map((x,i)=>["straight",x,i+1]).concat(r.parlay.map((x,i)=>["parlay",x,i]));
+    const order=top&&r.parlay[0]&&r.parlay[0].v>top.v?[["parlay",r.parlay[0],0]].concat([["straight",top,0]],r.straight.slice(1).map((x,i)=>["straight",x,i+1])):top?[["straight",top,0]].concat(alts):r.parlay.map((x,i)=>["parlay",x,i]);
+    c.append(el("div","top",m2(bb.left)+" bonus bet · "+bb.book+(bb.next?" · "+m2(bb.next.amt)+" expires "+serialText(bb.next.day):"")));
+    if(!order.length){ c.append(el("div","mu","Nothing at "+bb.book+" to price right now. I can only price games and NBA props Pinnacle prices that start in 10+ minutes.")); box.append(c); return; }
+    c.append(bnpOpt(bb,order[0][1],order[0][0],order[0][2],true));
+    const more=order.slice(1);
+    if(more.length){ const open=!!bnpOpen[bb.key], t=el("button","chip",open?"Hide other options":"Other options ("+more.length+")"); t.type="button"; t.style.marginTop="10px";
+      t.onclick=()=>{ bnpOpen[bb.key]=!open; renderPicks(); }; c.append(t);
+      if(open) more.forEach(([k,x,i])=>c.append(bnpOpt(bb,x,k,i,false))); }
+    box.append(c); });
+  box.append(el("p","mu","A bonus bet doesn't pay back its stake, so longer prices keep more of it but win less often. Prices over +1100 are left out. Prices are from the last scan; check the bet slip."));
+  return true; }
 // ---- best use of a no sweat bet (Dec 31 2026, Kyle: "Can we add something to find the best use of a no sweat bet? Basically, the book will let
 // you place a bet for a certain amount on a certain sport or specific game and if your bet loses, they refund your wager with a bonus bet", and
 // "Often times, the bet can be for parlays or sgp as well but not always"). A loss comes back as a bonus bet, so per $1 bet the value is

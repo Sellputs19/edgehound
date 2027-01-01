@@ -25,6 +25,7 @@ jobs:
       - run: node tests/opp.js src/app.html
       - run: node tests/hardrock.js src/app.html
       - run: node tests/nosweat.js src/app.html
+      - run: node tests/bonuspicks.js src/app.html
       - run: node tests/tx_recovery.js apps-script/EdgeHound.gs
       - run: node tests/failclosed.js src/app.html
       - run: python3 build.py && git diff --exit-code index.html sw.js   # index.html and sw.js must be rebuilt from src/app.html and eh.js
