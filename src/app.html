@@ -117,6 +117,12 @@ details[open]>summary::after{transform:rotate(45deg)}
 .qbox .qi{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px}
 .live{margin-top:12px;padding:12px 14px;border-radius:var(--r2);background:var(--soft);font-size:14.5px;display:grid;gap:4px;font-variant-numeric:tabular-nums}.live b{font-size:16px}.live .mu{font-size:13px}
 .lvv{font-weight:600}.lvv.good{color:var(--gdeep)}.lvv.gone{color:var(--neg)}
+.ods-g{display:block;width:100%;text-align:left;margin:0 0 8px;padding:11px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--ink);font:15px/1.4 var(--f);box-shadow:var(--shadow)}.ods-g b{font-size:16px}.ods-g .mu{font-size:13px}
+.ods-t{margin:6px 0 14px;overflow-x:auto}.ods-t td,.ods-t th{padding:7px 8px;text-align:center}.ods-t td:first-child,.ods-t th:first-child{text-align:left}.ods-t th{white-space:normal;line-height:1.25}
+.ods-c{border:0;background:transparent;color:var(--ink);font:600 15px var(--f);font-variant-numeric:tabular-nums;padding:4px 6px;border-radius:8px;min-width:58px;min-height:40px}.ods-c small{display:block;font-size:11.5px;font-weight:500;color:var(--mute)}
+.ods-c.best{background:var(--soft)}.ods-c.pos small{color:var(--gdeep);font-weight:650}.ods-c.bar{background:var(--tint);outline:1px solid var(--gdeep)}.ods-off td{opacity:.55}.ods-fair td{font-weight:650;background:var(--soft)}
+.path{margin-top:12px;padding:12px 14px;border-radius:var(--r2);background:var(--soft);font-size:14px;display:grid;gap:8px}.path .verdict{font-weight:600}.path .verdict.toward{color:var(--gdeep)}.path .verdict.away{color:var(--neg)}
+.path table{font-size:13px;background:var(--card);border-radius:8px}.path td,.path th{padding:6px 7px}.path svg{width:100%;height:auto;display:block}
 .tmd{margin:10px 0 4px;padding:12px 14px;border-radius:var(--r2);background:var(--soft);font-size:14px}
 .health{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .health span{font-size:12.5px;font-weight:500;border-radius:999px;padding:4px 10px;background:var(--soft)}
@@ -220,6 +226,7 @@ tr.mine td{background:var(--tint);font-weight:600}
 </div></header>
 <nav class="wrap" role="tablist">
 <button role="tab" id="t-picks" aria-selected="true">Picks</button>
+<button role="tab" id="t-odds" aria-selected="false">Odds</button>
 <button role="tab" id="t-open" aria-selected="false">Open bets</button>
 <button role="tab" id="t-add" aria-selected="false">Other bet</button>
 <button role="tab" id="t-boost" aria-selected="false">Boost</button>
@@ -233,6 +240,7 @@ tr.mine td{background:var(--tint);font-weight:600}
 <div class="bar" id="rules"></div>
 <div id="picks"><p class="empty">Loading picks…</p></div>
 </section>
+<section id="v-odds" class="hidden"><div id="odds"><p class="empty">Loading prices…</p></div></section>
 <section id="v-open" class="hidden"><div id="open"><p class="empty">Loading open bets…</p></div></section>
 <section id="v-add" class="hidden">
 <p class="mu" id="a-intro">For a bet that didn't come from the scan. It goes on Wagers as Pending, under User.</p>
@@ -911,6 +919,93 @@ function boostPinFind(rows, q, max){
     .sort((a,b)=>String(a.matchup).localeCompare(String(b.matchup))||String(a.market).localeCompare(String(b.market))).slice(0,max||12);
 }
 
+// ---- Odds screen (Jan 1 2027, Kyle: "Build both"): every game on Pinnacle_Lines, each book's price next to Pinnacle's no-vig price ----
+// Reads only what the scan already writes (Pinnacle_Lines, main lines only), so it uses no Odds API credits and changes nothing in the scan.
+const PL_BOOKS=["FanDuel","DraftKings","BetMGM","Fanatics","BetRivers","Caesars","Bally Bet","theScore Bet","Hard Rock Bet"];   // Pinnacle_Lines P:X (scan.py LINES_BOOKS)
+function odsEdge(fair, price){ return fair>0&&fair<1&&price!=null&&Math.abs(price)>=100?(fair*toDec(price)-1)*100:null; }
+// boostPinParse rows -> games that haven't started, soonest first, each with its best price vs Pinnacle (any book, any market)
+function odsGames(rows, nowMs){
+  const by={};
+  (rows||[]).forEach(r=>{ const t=Date.parse(r.startUtc)||null; if(t&&t<=nowMs) return;
+    const k=r.event||(r.matchup+"|"+r.start), g=by[k]||(by[k]={key:k, event:r.event, sport:r.sport, matchup:r.matchup, start:r.start, startMs:t, updated:r.updated, rows:[], best:null});
+    g.rows.push(r); if(String(r.updated)>String(g.updated)) g.updated=r.updated;
+    (r.books||[]).forEach((pr,i)=>{ const e=odsEdge(r.fair,pr); if(e!=null&&(!g.best||e>g.best.edge)) g.best={edge:e, sel:r.sel, market:r.market, book:PL_BOOKS[i], price:pr}; }); });
+  return Object.values(by).sort((a,b)=>(a.startMs||9e15)-(b.startMs||9e15)||String(a.matchup).localeCompare(String(b.matchup)));
+}
+// one game's tables: a market each (Moneyline, Spread, Total), a column for each side, a row for each book that posts a price at Pinnacle's line
+function odsMarkets(g){
+  const ord={Moneyline:0,Spread:1,Total:2}, so={away:0,draw:1,home:2,over:0,under:1}, mk={};
+  (g.rows||[]).forEach(r=>{ (mk[r.market]=mk[r.market]||[]).push(r); });
+  return Object.keys(mk).sort((a,b)=>(ord[a]??9)-(ord[b]??9)).map(m=>{
+    const cols=mk[m].slice().sort((a,b)=>(so[a.side]??5)-(so[b.side]??5));
+    const books=PL_BOOKS.map((b,i)=>({book:b, cells:cols.map(r=>{ const pr=(r.books||[])[i]; return pr==null?null:{price:pr, edge:odsEdge(r.fair,pr)}; })})).filter(x=>x.cells.some(Boolean));
+    const best=cols.map((_,j)=>{ let top=null; books.forEach(x=>{ const c=x.cells[j]; if(c&&(top==null||toDec(c.price)>toDec(top)+1e-9)) top=c.price; }); return top; });
+    return {market:m, cols, books, best};
+  });
+}
+
+// ---- Price path (Jan 1 2027, Kyle: "Build both"): how a pick's price has moved since the scan found it ----
+// Only from what the sheet keeps: the Sharp_Scan row (price and Pinnacle fair when found, close fair), Check price answers (Price_Check),
+// Edge_Life (last scan that still saw an edge, or the scan it was first gone), and the newest scan's Pinnacle_Lines. The scan doesn't save
+// every scan's prices, so there's no point for each scan in between.
+function pathLife(values){   // Edge_Life A2:M -> {ccKey: {lastSeen, gone, status, priceLast, checked, present}}
+  const out={}; (values||[]).forEach(r=>{ const k=String(r&&r[0]||"").split("|"); if(k.length<4) return;
+    const key=ccKey(k[0],k[1],k[2],k[3]), rec={lastSeen:parseLogged(r[5]), status:String(r[8]||"").trim(), gone:parseLogged(r[9]), priceLast:num(r[11]), checked:num(r[6]), present:num(r[7])};
+    if(!out[key]||(rec.lastSeen||0)>=(out[key].lastSeen||0)) out[key]=rec; });
+  return out;
+}
+// Price_Check "12/20/26 10:51 AM" (Arizona time) -> ms
+function azStamp(s){ const m=String(s||"").match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+(\d{1,2}):(\d{2})\s*([AP]M)/i); if(!m) return null;
+  let y=+m[3]; if(y<100) y+=2000; let h=+m[4]%12; if(m[6].toUpperCase()==="PM") h+=12; return Date.UTC(y,+m[1]-1,+m[2],h,+m[5])-AZ_OFFSET_H*3600e3; }
+function pathChecks(values){   // Price_Check A2:N -> [{at, sel, book, price, fair, event}]
+  const out=[]; (values||[]).forEach(r=>{ if(!r) return; const at=azStamp(r[0]), pf=num(r[8]); if(!at) return;
+    out.push({at, sel:String(r[3]||"").trim(), book:String(r[4]||"").trim(), price:num(r[6]), fair:pf!=null&&Math.abs(pf)>=100?1/toDec(pf):null, event:String(r[13]||"").trim()}); });
+  return out;
+}
+// the pick's row on Pinnacle_Lines now (same game, market, side and line), or Pinnacle's other main line for that side
+function pathPinRow(p, rows){
+  const same=r=>r.event===p.event&&r.market===p.market&&String(r.side).toLowerCase()===String(p.side).toLowerCase();
+  const all=(rows||[]).filter(same), ln=num(p.line);
+  const hit=all.find(r=>p.market==="Moneyline"||(ln!=null&&num(r.line)===ln));
+  return {row:hit||null, moved:hit?null:(all[0]||null)};
+}
+function pathPoints(p, life, checks, pinRows){
+  const pts=[], bi=PL_BOOKS.findIndex(b=>bookKey(b)===bookKey(p.book));
+  if(p.loggedMs) pts.push({at:p.loggedMs, kind:"found", fair:p.fair, price:p.price});
+  (checks||[]).forEach(c=>{ if(c.event!==String(p.event)||c.sel!==String(p.sel).trim()||!(c.at>=(p.loggedMs||0))) return;
+    const mine=bookKey(c.book)===bookKey(p.book); pts.push({at:c.at, kind:"check", fair:c.fair, price:mine?c.price:null, other:mine?null:{book:c.book, price:c.price}}); });
+  const pin=pathPinRow(p,pinRows), lr=(life||{})[ccKey(p.event,p.market,p.line,p.side)]||null;
+  const nowAt=pin.row?parseLogged(pin.row.updated):null, started=p.startMs&&p.startMs<=Date.now();
+  if(lr&&lr.status==="Gone"&&lr.gone&&lr.gone>(p.loggedMs||0)+60e3&&(!nowAt||lr.gone<nowAt-60e3)) pts.push({at:lr.gone, kind:"gone"});
+  else if(lr&&lr.lastSeen&&lr.lastSeen>(p.loggedMs||0)+60e3&&(!nowAt||lr.lastSeen<nowAt-60e3)) pts.push({at:lr.lastSeen, kind:"seen", best:lr.priceLast});
+  if(pin.row&&!started&&nowAt&&nowAt>=(p.loggedMs||0)) pts.push({at:nowAt, kind:"now", fair:pin.row.fair, price:bi>=0?(pin.row.books||[])[bi]:null, best:pin.row.best, bestBook:pin.row.book});
+  if(p.close!=null&&p.startMs) pts.push({at:p.startMs, kind:"close", fair:p.close, clv:p.clv});
+  pts.sort((a,b)=>a.at-b.at);
+  pts.forEach(x=>{ x.edge=odsEdge(x.fair,x.price); });
+  return {pts, moved:started?null:pin.moved, life:lr, started:!!started};
+}
+function fairUS(f){ return f>0&&f<1?amer(decToAmer(1/f)):"?"; }
+// one or two plain sentences: which way Pinnacle moved since the pick was found, what your book has now, and the edge that leaves
+function pathSummary(p, path){
+  const pts=path.pts, first=pts.find(x=>x.kind==="found");
+  if(!first||first.fair==null) return "The scan's row for this pick has no Pinnacle price to start from.";
+  const when=azText(first.at), last=pts.slice().reverse().find(x=>x.fair!=null&&x!==first);
+  if(!last){
+    if(path.moved) return "Pinnacle's main line for this side is now "+lineTxtPin(p,path.moved)+" (fair "+fairUS(path.moved.fair)+"), so there's no price at your line since the "+when+" scan.";
+    return path.started?"No closing price yet for this pick.":"No newer Pinnacle price than the "+when+" scan yet.";
+  }
+  const d=(last.fair-first.fair)*100, way=d>=0.3?"toward":d<=-0.3?"away":"flat", since=last.kind==="close"?"from the "+when+" scan to the close":"since the "+when+" scan";
+  let t=way==="toward"?"Moving your way: Pinnacle's fair price went from "+fairUS(first.fair)+" to "+fairUS(last.fair)+" "+since+"."
+    :way==="away"?"Moving against you: Pinnacle's fair price went from "+fairUS(first.fair)+" to "+fairUS(last.fair)+" "+since+"."
+    :"Pinnacle has barely moved "+since+" (fair "+fairUS(first.fair)+(fairUS(last.fair)!==fairUS(first.fair)?" to "+fairUS(last.fair):"")+").";
+  if(last.kind==="close") return t+(last.clv!=null?" CLV "+edgeTxt(last.clv)+".":"");
+  if(last.price!=null){ const e=last.edge;
+    t+=" "+p.book+" "+(last.price===first.price?"still has "+amer(last.price):"has "+amer(last.price)+" (was "+amer(first.price)+")")+", so the edge is "+edgeTxt(e)+" now (was "+edgeTxt(first.edge!=null?first.edge:p.edge)+").";
+  } else if(last.kind==="now") t+=" "+p.book+" doesn't post this line in the newest scan"+(last.best!=null?"; the best price is "+amer(last.best)+" at "+last.bestBook+" ("+edgeTxt(odsEdge(last.fair,last.best))+")":"")+".";
+  return t;
+}
+function lineTxtPin(p, r){ return String(r.sel||"").replace(cleanSel(r.sel,r.market),"").trim()||String(r.sel||""); }
+
 // ---- Edge timing map: when picks show up (Arizona time) and how long they last (Edge_Life) ----
 const TM_DAYS=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 const TM_BLOCKS=["Before 7 AM","7 AM","8 AM","9 AM","10 AM","11 AM","12–2 PM","2–4 PM","4–8 PM","8 PM","9 PM–midnight"];
@@ -1521,7 +1616,10 @@ function pickCard(p){
     row.append(sb,lm); }
   { const lv=liveView(p,key); if(lv) c.append(lv);
     if(liveArgs(p)){ const cb=el("button","btn alt",liveBusy[key]?"Checking…":liveRes[key]&&!liveRes[key].err?"Check again":"Check price"); cb.disabled=!!liveBusy[key]; cb.onclick=()=>runLiveCheck(p,key); row.prepend(cb); } }
+  { const pb=el("button","btn alt",pathOpen[key]?"Hide price path":"Price path"); pb.type="button"; pb.setAttribute("aria-expanded",String(!!pathOpen[key]));
+    pb.onclick=()=>{ pathOpen[key]=!pathOpen[key]; if(pathOpen[key]) pathLoad(renderPicks); renderPicks(); }; row.append(pb); }
   c.append(row,msg);
+  if(pathOpen[key]) c.append(pathPanel(v2?at2(p):p,renderPicks));   // at the 2nd book when the card shows it there
   if(openForm===key){ const lf=logForm(p); c.append(lf); liveFill(lf,p,key,/^Odds you got/); }
   if(skipForm===key&&!sk){ const mf=movedForm(p); c.append(mf); liveFill(mf,p,key,/^Price you see now/); }
   return c;
@@ -4608,7 +4706,7 @@ function tickScans(){
   const n=document.querySelector("#scansview .scl .nx > small"); if(n&&next) n.textContent=untilText(next.ms-Date.now());
 }
 // ---- app errors go to the sheet's App_Errors tab (Dec 24 2026), at most 5 a session and one per message, so a break shows up ----
-const APP_VER="2026-12-24", errSent={}; let errCount=0;
+const APP_VER="2027-01-01", errSent={}; let errCount=0;
 function logAppError(where, message){
   try{ const m=String(message||"").slice(0,300); if(!m||errSent[m]||errCount>=5||!mcp) return; errSent[m]=1; errCount++;
     const dev=/Android/i.test(navigator.userAgent)?(/Mobile/i.test(navigator.userAgent)?"Android phone":"Android tablet"):/iPhone|iPad/i.test(navigator.userAgent)?"iOS":"Computer";
@@ -4619,16 +4717,147 @@ function logAppError(where, message){
 }
 window.addEventListener("error",e=>{ if(e&&e.message) logAppError((e.filename||"").split("/").pop()+":"+(e.lineno||""), e.message); });
 window.addEventListener("unhandledrejection",e=>{ const r=e&&e.reason; logAppError("promise", r&&(r.message||r.stack)||String(r)); });
-function renderAll(){ renderStats(); renderRules(); renderPicks(); renderOpen(); renderHistory(); renderAdd(); renderStatsView(); renderNextScan(); renderScans(); renderMoney(); }
-const tabs={picks:"#v-picks",open:"#v-open",add:"#v-add",boost:"#v-boost",hist:"#v-hist",stats:"#v-stats",scans:"#v-scans",money:"#v-money"};
+// ---- Price path on a pick (Jan 1 2027, Kyle: "Build both"): Edge_Life A:M and Price_Check are read when a path is first opened, and again
+// when one is opened after 3 minutes; Pinnacle_Lines comes from the same 3-minute read the log form uses. No Odds API credits.
+const pathOpen={}, pathWait=[]; let pathData={life:null, checks:null, at:0, busy:false, err:""};
+function pathLoad(cb){
+  if(!mcp){ if(cb) cb(); return; }
+  if(cb) pathWait.push(cb);
+  if(pathData.busy) return;
+  const done=()=>{ pathWait.splice(0).forEach(f=>{ try{ f(); }catch(e){} }); };
+  if(pathData.life&&Date.now()-pathData.at<180e3){ pinLinesFresh(done); return; }
+  pathData.busy=true;
+  Promise.all([get("Edge_Life!A2:M3000"), get("Price_Check!A2:N3000").catch(()=>[]), new Promise(r=>pinLinesFresh(r))])
+    .then(([l,c])=>{ pathData.life=pathLife(l); pathData.checks=pathChecks(c); pathData.at=Date.now(); pathData.err=""; }, e=>{ pathData.err=errText(e); })
+    .finally(()=>{ pathData.busy=false; done(); });
+}
+const PATH_LABEL={found:"Scan found it", check:"Your price check", seen:"Last scan with an edge", gone:"First scan with no edge", now:"Newest scan", close:"Close"};
+function pathChart(pts, book){
+  const F=pts.filter(x=>x.fair!=null).map(x=>[x.at,x.fair*100]), B=pts.filter(x=>x.price!=null).map(x=>[x.at,100/toDec(x.price)]);
+  const all=F.concat(B); if(all.length<3||F.length<2) return null;
+  const t0=Math.min(...all.map(x=>x[0])), t1=Math.max(...all.map(x=>x[0])); if(!(t1>t0)) return null;
+  let lo=Math.min(...all.map(x=>x[1])), hi=Math.max(...all.map(x=>x[1])); const pad=Math.max(0.5,(hi-lo)*0.15); lo-=pad; hi+=pad;
+  const W=320, H=120, L=38, R=8, T=10, Bm=22, X=t=>L+(t-t0)/(t1-t0)*(W-L-R), Y=v=>T+(hi-v)/(hi-lo)*(H-T-Bm), f=n=>n.toFixed(1);
+  const line=(s,st,dash)=>s.length?'<polyline fill="none" stroke-width="2.5" style="stroke:'+st+'"'+(dash?' stroke-dasharray="5 4"':'')+' points="'+s.map(x=>f(X(x[0]))+","+f(Y(x[1]))).join(" ")+'"/>'
+    +s.map(x=>'<circle r="3.5" cx="'+f(X(x[0]))+'" cy="'+f(Y(x[1]))+'" style="fill:'+st+'"/>').join(""):"";
+  const esc=t=>String(t).replace(/[<>&"]/g,"");
+  const wrap=el("div"); wrap.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Pinnacle fair chance and your book\'s break-even chance over time">'
+    +'<line x1="'+L+'" x2="'+(W-R)+'" y1="'+(H-Bm)+'" y2="'+(H-Bm)+'" style="stroke:var(--line)"/>'
+    +'<text x="'+(L-4)+'" y="'+(T+4)+'" text-anchor="end" font-size="10" style="fill:var(--mute)">'+hi.toFixed(1)+'%</text>'
+    +'<text x="'+(L-4)+'" y="'+(H-Bm)+'" text-anchor="end" font-size="10" style="fill:var(--mute)">'+lo.toFixed(1)+'%</text>'
+    +'<text x="'+L+'" y="'+(H-6)+'" font-size="10" style="fill:var(--mute)">'+esc(azText(t0))+'</text>'
+    +'<text x="'+(W-R)+'" y="'+(H-6)+'" text-anchor="end" font-size="10" style="fill:var(--mute)">'+esc(azText(t1))+'</text>'
+    +line(B,"var(--mute)",true)+line(F,"var(--gdeep)",false)+'</svg>';
+  wrap.append(el("div","mu","Green: Pinnacle's fair chance. Gray dashed: the chance "+book+"'s price needs to break even. Green above gray is an edge."));
+  return wrap;
+}
+function pathPanel(p, rerender){
+  const box=el("div","path");
+  if(!pathData.life){
+    if(pathData.err){ box.append(el("div","msg",pathData.err)); const b=el("button","btn alt","Try again"); b.type="button"; b.onclick=()=>{ pathData.err=""; pathLoad(rerender); rerender(); }; box.append(b); }
+    else { box.append(el("div","mu","Loading the price history…")); if(!pathData.busy) pathLoad(rerender); }
+    return box; }
+  const path=pathPoints(p,pathData.life,pathData.checks,boostPinRows), first=path.pts.find(x=>x.kind==="found"), last=path.pts.slice().reverse().find(x=>x.fair!=null&&x!==first);
+  const d=first&&last&&first.fair!=null?(last.fair-first.fair)*100:0;
+  box.append(el("div","verdict"+(d>=0.3?" toward":d<=-0.3?" away":""),pathSummary(p,path)));
+  const ch=pathChart(path.pts,p.book); if(ch) box.append(ch);
+  const t=el("table"), hr=el("tr"); ["When","Pinnacle fair",p.book,"Edge"].forEach(h=>hr.append(el("th",null,h))); t.append(hr);
+  path.pts.forEach(x=>{ const tr=el("tr"), c0=el("td"); c0.append(el("div",null,PATH_LABEL[x.kind]||x.kind), el("div","mu",x.kind==="close"?"game start":azText(x.at,Date.now()-x.at>20*3600e3)));
+    if(x.other) c0.append(el("div","mu","checked "+x.other.book+(x.other.price!=null?" "+amer(x.other.price):"")));
+    tr.append(c0, el("td",null,x.fair!=null?fairUS(x.fair):"–"), el("td",null,x.price!=null?amer(x.price):x.kind==="seen"&&x.best!=null?"best "+amer(x.best):"–"));
+    const e=el("td",x.edge!=null?(x.edge>=0?"pos":"neg"):null,x.kind==="close"&&x.clv!=null?"CLV "+edgeTxt(x.clv):x.edge!=null?edgeTxt(x.edge):"–"); tr.append(e); t.append(tr); });
+  box.append(t);
+  const lf=path.life; if(lf&&lf.checked) box.append(el("div","mu","The scan still saw an edge on "+(lf.present||0)+" of the "+lf.checked+" scans that checked this game."));
+  box.append(el("div","mu","From what your sheet keeps: the scan's pick, your Check price answers, the newest scan's prices and the close. The scan doesn't save each scan's prices, so scans in between don't show."));
+  return box;
+}
+
+// ---- Odds screen (Jan 1 2027): pick a game, see each book's price next to Pinnacle's fair price (Pinnacle_Lines, no Odds API credits) ----
+let odsQ="", odsSport="all", odsOpen=null, odsTry=0;
+function renderOdds(){
+  const box=$("#odds"); if(!box) return; const vis=!$("#v-odds").classList.contains("hidden");
+  if(vis&&mcp&&!plBusy&&(!boostPinRows||Date.now()-plAt>=180e3)&&Date.now()-odsTry>60e3){ odsTry=Date.now(); pinLinesFresh(renderOdds); }
+  if(!box.querySelector("#ods-list")){ box.textContent="";
+    const head=el("div","sub"); head.id="ods-head";
+    const q=el("input"); q.id="ods-q"; q.type="search"; q.autocomplete="off"; q.placeholder="Team or league, like Magic or NBA"; q.setAttribute("aria-label","Find a game"); q.value=odsQ;
+    q.addEventListener("input",()=>{ odsQ=q.value; odsOpen=null; odsList(); });
+    const chips=el("div","bar"); chips.id="ods-chips"; chips.style.margin="10px 0";
+    const list=el("div"); list.id="ods-list"; box.append(head,q,chips,list); }
+  odsList();
+}
+function odsList(){
+  const head=$("#ods-head"), chips=$("#ods-chips"), list=$("#ods-list"), q=$("#ods-q"); if(!list) return;
+  head.textContent=""; chips.textContent=""; list.textContent="";
+  if(!boostPinRows){ q.classList.add("hidden");
+    if(!mcp) list.append(el("p","empty","Prices need your Google Sheets connection."));
+    else if(plBusy) list.append(el("p","empty","Loading prices…"));
+    else { list.append(el("p","empty","Couldn't read Pinnacle_Lines from your sheet just now.")); const b=el("button","btn alt","Try again"); b.type="button"; b.onclick=()=>{ odsTry=0; renderOdds(); }; list.append(b); }
+    return; }
+  q.classList.remove("hidden");
+  const now=Date.now(), games=odsGames(boostPinRows,now), upd=Math.max(0,...boostPinRows.map(r=>parseLogged(r.updated)||0));
+  head.append("Each book's price at Pinnacle's main line, next to Pinnacle's fair (no-vig) price"+(upd?", from the "+azText(upd)+" scan":"")+". No Odds API credits. ");
+  const rb=el("button","chip","Read again"); rb.type="button"; rb.style.minHeight="32px"; rb.onclick=()=>{ plAt=0; odsTry=0; renderOdds(); }; head.append(rb);
+  const g=odsOpen&&games.find(x=>x.key===odsOpen); if(g){ q.classList.add("hidden"); odsDetail(list,g); return; }
+  const sports=[...new Set(games.map(x=>String(x.sport).toLowerCase()))];
+  if(odsSport!=="all"&&!sports.includes(odsSport)) odsSport="all";
+  if(sports.length>1) [["all","All"]].concat(sports.map(s=>[s,tag(s)])).forEach(([v,t])=>{ const b=el("button","chip",t); b.type="button"; b.setAttribute("aria-pressed",String(odsSport===v)); b.onclick=()=>{ odsSport=v; odsList(); }; chips.append(b); });
+  const words=String(odsQ).toLowerCase().split(/\s+/).filter(w=>w.length>1);
+  const shown=games.filter(x=>(odsSport==="all"||String(x.sport).toLowerCase()===odsSport)&&(!words.length||words.every(w=>[x.matchup,x.sport,tag(x.sport),...x.rows.map(r=>r.sel)].join(" ").toLowerCase().includes(w))));
+  if(!games.length){ list.append(el("p","empty","No games on Pinnacle_Lines still to start. It fills with each scan.")); return; }
+  if(!shown.length){ list.append(el("p","empty","No game matches that.")); return; }
+  shown.slice(0,60).forEach(x=>{ const b=el("button","ods-g"); b.type="button";
+    const top=el("div","top"); top.append(el("span","tag",tag(x.sport)), el("span",null,x.startMs?azText(x.startMs,true):x.start)); b.append(top, el("b",null,x.matchup));
+    const pk=picks.filter(p=>p.event===x.event&&!p.result&&p.startMs>now).length;
+    b.append(el("div","mu",(x.best&&x.best.edge>0?"Best vs Pinnacle: "+x.best.sel+" "+amer(x.best.price)+" at "+x.best.book+" ("+edgeTxt(x.best.edge)+")":"No book beats Pinnacle's fair price")+(pk?" · "+pk+" scan "+(pk===1?"pick":"picks"):"")));
+    b.onclick=()=>{ odsOpen=x.key; odsList(); window.scrollTo(0,0); }; list.append(b); });
+  if(shown.length>60) list.append(el("p","sub","Showing the first 60 of "+shown.length+". Type a team or pick a league to see the rest."));
+}
+function odsDetail(list, g){
+  const now=Date.now(), back=el("button","btn alt","‹ All games"); back.type="button"; back.onclick=()=>{ odsOpen=null; odsList(); }; list.append(back);
+  list.append(el("h2",null,g.matchup), el("p","sub",tag(g.sport)+" · "+(g.startMs?azText(g.startMs,true):g.start)));
+  picks.filter(p=>p.event===g.event&&!p.result&&p.startMs>now).forEach(p=>{ const k="o|"+pickKey(p), c=el("div","card");
+    c.append(el("div","tag","Scan pick"), el("div",null,p.sel+" "+amer(p.price)+" at "+p.book+" · found "+azText(p.loggedMs)+" · edge then "+edgeTxt(p.edge)));
+    const pb=el("button","btn alt",pathOpen[k]?"Hide price path":"Price path"); pb.type="button"; pb.style.marginTop="8px"; pb.setAttribute("aria-expanded",String(!!pathOpen[k]));
+    pb.onclick=()=>{ pathOpen[k]=!pathOpen[k]; if(pathOpen[k]) pathLoad(odsList); odsList(); }; c.append(pb);
+    if(pathOpen[k]) c.append(pathPanel(p,odsList)); list.append(c); });
+  odsMarkets(g).forEach(m=>{
+    list.append(el("div","tag",m.market)); const wrap=el("div","ods-t"), t=el("table"), hr=el("tr"); hr.append(el("th",null,""));
+    m.cols.forEach(r=>hr.append(el("th",null,r.sel))); t.append(hr);
+    const fr=el("tr","ods-fair"); fr.append(el("td",null,"Fair (no vig)")); m.cols.forEach(r=>fr.append(el("td",null,fairUS(r.fair)))); t.append(fr);
+    const pr=el("tr"); pr.append(el("td",null,"Pinnacle")); m.cols.forEach(r=>pr.append(el("td",null,r.pin!=null?amer(r.pin):"–"))); t.append(pr);
+    m.books.forEach(x=>{ const off=hiddenBook(x.book,now), tr=el("tr",off?"ods-off":null), n=el("td",null,x.book); if(off) n.append(el("div","mu","hidden on Picks")); tr.append(n);
+      x.cells.forEach((c,j)=>{ const td=el("td"); if(!c){ td.textContent="–"; tr.append(td); return; }
+        const r=m.cols[j], bar=c.edge!=null&&c.edge>=barNeed({market:m.market, sport:g.sport, book:x.book})-1e-9;
+        const b=el("button","ods-c"+(c.price===m.best[j]?" best":"")+(c.edge!=null&&c.edge>0?" pos":"")+(bar?" bar":"")); b.type="button";
+        b.append(amer(c.price), el("small",null,c.edge!=null?edgeTxt(c.edge):""));
+        b.setAttribute("aria-label","Log "+r.sel+" "+amer(c.price)+" at "+x.book+", edge "+edgeTxt(c.edge));
+        b.onclick=()=>odsToAdd(r,x.book,c.price); td.append(b); tr.append(td); });
+      t.append(tr); });
+    wrap.append(t); list.append(wrap); });
+  list.append(el("p","foot","Tap a price to log that bet on Other bet. Shaded is the best price for that side; a green outline clears your alert bar for that book and market. A dash means the book doesn't post Pinnacle's line in the last scan (it may have a different line)."));
+}
+// Other bet, filled in from a price on the odds screen (single bet); you still check the stake and tap Log to Wagers
+function odsToAdd(r, book, price){
+  renderAdd(); if(addKind!=="single") setKind("single");
+  const E=$("#addform").elements; showView("add");
+  addGame={matchup:r.matchup, start:r.start}; addSide=r.market+"|"+r.sel;
+  E.matchup.value=r.matchup; E.sport.value=wagerSport(r.sport); const st=pinStartLocal(r.start,Date.now()); if(st) E.start.value=st;
+  E.sel.value=cleanSel(r.sel,r.market); E.market.value=r.market; E.line.value=pinRowLine(r);
+  const bk=BOOKS.find(b=>bookKey(b)===bookKey(book)); if(bk) E.book.value=bk;
+  E.odds.value=price; E.odds.dispatchEvent(new Event("input",{bubbles:true}));
+  $("#a-q").value=r.matchup; addSearch(); window.scrollTo(0,0);
+}
+function renderAll(){ renderStats(); renderRules(); renderPicks(); renderOpen(); renderHistory(); renderAdd(); renderStatsView(); renderNextScan(); renderScans(); renderMoney(); renderOdds(); }
+const tabs={picks:"#v-picks",odds:"#v-odds",open:"#v-open",add:"#v-add",boost:"#v-boost",hist:"#v-hist",stats:"#v-stats",scans:"#v-scans",money:"#v-money"};
 function showView(k){ Object.keys(tabs).forEach(j=>{ $(tabs[j]).classList.toggle("hidden",j!==k); const t=$("#t-"+j); if(t) t.setAttribute("aria-selected",String(j===k)); }); location.hash=k==="picks"?"":k; }
 Object.keys(tabs).forEach(k=>{ const t=$("#t-"+k); if(t) t.onclick=()=>showView(k); });
+$("#t-odds").onclick=()=>{ showView("odds"); renderOdds(); window.scrollTo(0,0); };
 $("#nextscan").onclick=()=>{ showView("scans"); renderScans(); window.scrollTo(0,0); };
 setInterval(()=>{ if(!document.hidden) tickScans(); },15000);
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden) tickScans(); });
 focusPick=readFocus(location.hash); if(focusPick){ try{ history.replaceState(null,"",location.pathname+location.search); }catch(e){} }
 // a view opens from a link, also while the app is already open (a tapped boost alert; review fix, Dec 28 2026, before only pick links did)
-function openHashView(h){ if(h==="#scans") showView("scans"); else if(h==="#money") showView("money"); else if(h==="#open") $("#t-open").click(); else if(h==="#add") $("#t-add").click(); else if(h==="#stats") $("#t-stats").click(); else if(h==="#hist") $("#t-hist").click(); else if(h==="#boost") $("#t-boost").click(); else return false; return true; }
+function openHashView(h){ if(h==="#scans") showView("scans"); else if(h==="#odds") $("#t-odds").click(); else if(h==="#money") showView("money"); else if(h==="#open") $("#t-open").click(); else if(h==="#add") $("#t-add").click(); else if(h==="#stats") $("#t-stats").click(); else if(h==="#hist") $("#t-hist").click(); else if(h==="#boost") $("#t-boost").click(); else return false; return true; }
 window.addEventListener("hashchange",()=>{ const k=readFocus(location.hash); if(!k){ if(pbHashKeep&&location.hash==="#boost"){ pbHashKeep=false; return; } if(openHashView(location.hash)) window.scrollTo(0,0); return; } focusPick=k; focusDone=false; showView("picks"); renderPicks(); window.scrollTo(0,0); });
 openHashView(location.hash);
 // open straight away with what this phone saw last time; the sheet is read again right after
