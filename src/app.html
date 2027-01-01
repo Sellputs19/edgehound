@@ -354,13 +354,13 @@ function parseSettings(v){
   const col=(i,head)=>{ const out=[]; let on=false, done=false; (v||[]).forEach(r=>{ if(done) return; const t=r&&r[i]!=null?String(r[i]).trim():""; if(!on){ if(t===head) on=true; return; } if(!t){ done=true; return; } if(!out.includes(t)) out.push(t); }); return out; };   // a list ends at its first blank cell (notes below it aren't items)
   const kv={}; (v||[]).forEach(r=>{ const k=r&&r[12]!=null?String(r[12]).trim().toLowerCase():""; if(k) kv[k]=r[13]==null?"":String(r[13]).trim(); });
   const potFrom=dateSerial(kv["bank betting money: count transfers from"]);
-  return {books:col(0,"Book"), sports:col(6,"Sport / league"), markets:col(8,"Bet type"), bars:parseBars(kv), lim:parseLim(kv),
+  return {books:col(0,"Book"), sports:col(6,"Sport / league"), markets:col(8,"Bet type"), bars:parseBars(kv), lim:parseLim(kv), blend:(k=>k?num(kv[k]):null)(Object.keys(kv).find(k=>k.startsWith("cash plan: weight on where you actually bet"))),
     pot:potFrom?{from:potFrom, adj:num(kv["bank betting money: adjust ($, minus what you take home)"])||0}:null};
 }
 // ---- own-money cap on the weekly transfer plan (Dec 27 2026, Kyle: "Set the $5,000 cap"): put-ins come first from what the plan takes out,
 // then from betting money already in the bank (Settings N26), then new money only up to the cap minus own money in (Settings N30-N32).
 // When that isn't enough, the books that run out first get it first. null = no cap rows on Settings (plan as before).
-let PLAN_LIM=null, BANK_POT=null;   // BANK_POT: Settings N24 (count transfers from) and N25 (adjust), for the bankroll chart
+let PLAN_LIM=null, BANK_POT=null, PLAN_BLEND=null;   // BANK_POT: Settings N24 (count transfers from) and N25 (adjust), for the bankroll chart
 function parseLim(kv){
   const cap=num(kv["max own money in ($)"]); if(cap==null) return null;
   const bank=num(kv["betting money in your bank ($, worked out)"]), own=num(kv["own money in now ($, worked out)"]), room=num(kv["new money the plan may ask you for ($, worked out)"]);
@@ -377,7 +377,7 @@ function parseBars(kv){
 function barNeed(p){ let b=Math.max(BARS.base,1.5); if(p.market==="Spread"||p.market==="Total") b=Math.max(b,BARS.st); if(BARS.sports.includes(String(p.sport||"").toLowerCase())) b=Math.max(b,BARS.sportMin);
   if(BARS.books.includes(bookKey(p.book))) b=Math.max(b,BARS.bookMin); return b; }
 function barOk(p){ return p.edge!=null&&p.edge>=barNeed(p)-1e-9; }
-function applySettings(st){ if(!st) return; if(st.books.length) BOOKS=st.books; if(st.sports.length) SPORTS=st.sports; if(st.markets.length) MARKETS=st.markets; if(st.bars) BARS=st.bars; PLAN_LIM=st.lim||null; BANK_POT=st.pot||null; }
+function applySettings(st){ if(!st) return; if(st.books.length) BOOKS=st.books; if(st.sports.length) SPORTS=st.sports; if(st.markets.length) MARKETS=st.markets; if(st.bars) BARS=st.bars; PLAN_LIM=st.lim||null; BANK_POT=st.pot||null; PLAN_BLEND=st.blend!=null?st.blend:null; }
 
 function num(x){ if(x===""||x==null) return null; const n=Number(String(x).replace(/[$,%\s]/g,"")); return isFinite(n)?n:null; }
 function wagerBook(b){ b=String(b||"").trim(); const m=BOOKS.find(x=>x.toLowerCase()===b.toLowerCase()); return m||b; }
@@ -2737,6 +2737,11 @@ function cashRows(d, nowMs){
 // books that run out soonest (fewest days of bets covered) are listed first. Advice only: Kyle makes every transfer himself.
 const PLAN_MIN=25;
 function planBand(){ return Math.max(PLAN_MIN, num(maxBet)||150); }
+// Jan 1 2027 (Kyle: "50/50 blend"): the Dashboard targets blend where he actually bets (cash staked per book, last 14 days, boosts and parlays in)
+// with alert picks, by Settings N34 (0 = alert picks only, 1 = actual betting only); this only words the note under the plan and the table
+function planBasis(dn){ const w=PLAN_BLEND, d=dn?dn+" days":"two weeks", act="where you actually bet over the last "+d+" (boosts and parlays included)";
+  if(w==null||w<=0) return "the alert picks each book got over the last "+d; if(w>=1) return act;
+  if(Math.abs(w-0.5)<1e-9) return "half "+act+" and half the alert picks each book got"; return Math.round(w*100)+"% "+act+" and "+Math.round((1-w)*100)+"% the alert picks each book got"; }
 function transferPlan(d){
   const bal={}; (d.books||[]).forEach(b=>{ bal[bookKey(b.book)]=num(b.bal); });
   const outs=[], ins=[], band=planBand();
@@ -2762,7 +2767,7 @@ function planView(box, m){
   const p=transferPlan(dash), dn=m(/^Days of picks to count/);
   box.append(el("h2",null,"Weekly transfer plan"));
   if(!p.ins.length&&!p.outs.length){ box.append(el("p","sub","Every book is within one max bet ($"+planBand()+") of its target, so there's nothing to move this week.")); moneyButtons(box,false); return; }
-  box.append(el("p","sub","From your Dashboard's cash per book"+(dn?" (picks from the last "+dn.value+" days)":"")+". Take money out first, then put it in. A book is only listed when it's more than one max bet ($"+planBand()+") off its target. It changes as bets settle, so once a week is enough. You make every transfer yourself."));
+  box.append(el("p","sub","From your Dashboard's cash per book, which sets each book's target from "+planBasis(dn&&dn.value)+". Take money out first, then put it in. A book is only listed when it's more than one max bet ($"+planBand()+") off its target. It changes as bets settle, so once a week is enough. You make every transfer yourself."));
   const tiles=el("div","big"), tile=(v,l)=>{ const d=el("div"); d.append(el("b",null,v),el("small",null,l)); tiles.append(d); };
   tile(usd0(p.tout),"Take out"); tile(usd0(p.tin),"Put in");
   tile(usd0(p.fromBank||p.toBank), p.fromBank?"Add from your bank":p.toBank?"Left over for your bank":"From your bank");
@@ -3118,7 +3123,7 @@ function statsMoney(box, m){
   else box.append(el("p","sub","Your Dashboard's cash per book table has no rows yet, so there's no transfer plan."));
   if(dash.moves.length){ const now=Date.now(), rows=cashRows(dash,now);
     box.append(el("h2",null,"Cash per book"));
-    box.append(el("p","sub","From your Dashboard: how much each book should hold for the picks it gets. A plus means add money, a minus means you can take some out. The boost books (FanDuel, DraftKings and theScore) keep at least the boost floor for boosts; DraftKings and theScore (Settings N33) keep it free on top of their open bets, so open boosts don't leave them short. "+(hiddenBook("theScore Bet",now)?"theScore gets no picks, so it shows only while it holds cash or has a target. ":"")+"Hard Rock counts only the picks it can take (its cap lets you bet $"+HR_MIN_STAKE+"+). Total counts the books shown."));
+    box.append(el("p","sub","From your Dashboard: how much each book should hold, based on "+planBasis((m(/^Days of picks to count/)||{}).value)+". Days is how long its cash lasts at your recent pace. A plus means add money, a minus means you can take some out. The boost books (FanDuel, DraftKings and theScore) keep at least the boost floor for boosts; DraftKings and theScore (Settings N33) keep it free on top of their open bets, so open boosts don't leave them short. "+(hiddenBook("theScore Bet",now)?"theScore gets no picks, so it shows only while it holds cash or has a target. ":"")+"Hard Rock counts only the picks it can take (its cap lets you bet $"+HR_MIN_STAKE+"+). Total counts the books shown."));
     const hasGap=rows.some(r=>r.gap);   // Gap = what the book's own app says (typed on the Settings tab) minus what the tracker expects
     if(hasGap) box.append(el("p","sub","Gap is what you typed on the Settings tab as each book's real balance, minus what your tracker expects. Anything but $0 means a bet, bonus or transfer is missing or typed wrong."));
     box.append(tableOf(rows,[["Book","book"],["Cash","cash"],["Target","target"],["Move","move",1],["Days","days"]].concat(hasGap?[["Gap","gap",1]]:[]),r=>r.total));
