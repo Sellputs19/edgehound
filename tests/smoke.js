@@ -134,6 +134,26 @@ const type=(e,v)=>{ e.value=v; e.dispatchEvent(new w.Event("input",{bubbles:true
       console.log("CARD vs FORM:",cs,fs,"| edge",ce,fe); if(fs!==cs||(fe&&fe!==ce)) fails.push(cs+"/"+fs+" "+ce+"/"+fe);
       const cx=f&&[...f.querySelectorAll("button")].find(x=>x.textContent==="Cancel"); if(cx) click(cx); await sleep(30); }
     a.deepStrictEqual(fails,[],"card bet and edge match the form's recheck"); }
+  { // the pick log form takes the book's payout too (Jan 1 2027, Kyle: "add total payout and to win like you did on the boosts")
+    const c1=[...d.querySelectorAll("#picks .card:not(.pbpick)")].find(c=>/T1 home/.test(c.textContent));
+    click([...c1.querySelectorAll("button")].find(x=>/^(I placed it|Log another)$/.test(x.textContent))); await sleep(60);
+    const card=[...d.querySelectorAll("#picks .card")].find(x=>x.querySelector("form.log")), f=card.querySelector("form.log");
+    const lab=re=>[...f.querySelectorAll("label")].find(l=>re.test(l.textContent)), oi=lab(/^Odds you got/).querySelector("input"), si=lab(/^Stake/).querySelector("input"),
+      bi=lab(/^Bonus bet part/).querySelector("input"), pin=lab(/^Or the payout/).querySelector("input"), ps=lab(/^That payout is/).querySelector("select");
+    type(si,"50"); type(pin,"115"); await sleep(20);
+    a.ok(oi.value==="130"&&si.value==="50","pick form: total payout 115 on 50 -> +130, stake kept (got "+oi.value+" / "+si.value+")");
+    a.ok(/Still a bet at \+130 BetRivers|at \+130 BetRivers/.test(card.textContent),"pick form: check box uses the payout's odds");
+    a.ok(/That.s \+130 odds: \$65(\.00)? profit on \$50(\.00)?\. A win settles at exactly that\./.test(f.textContent),"pick form: payout note");
+    ps.value="win"; ps.dispatchEvent(new w.Event("change")); type(pin,"48.5"); await sleep(20);
+    a.ok(oi.value==="-103.0928","pick form: to win 48.50 on 50 -> -103.0928 (got "+oi.value+")");
+    ps.value="total"; ps.dispatchEvent(new w.Event("change")); type(bi,"10"); type(pin,"100"); await sleep(20);
+    a.ok(oi.value==="120","pick form: $100 total on $50 with a $10 bonus part -> $60 profit, +120 (got "+oi.value+")");
+    type(si,"60"); await sleep(20); a.ok(oi.value==="-120"&&si.value==="60","pick form: a new stake redoes the odds and stays (got "+oi.value+" / "+si.value+")");
+    type(si,"50"); type(pin,"115"); type(bi,""); await sleep(20);
+    f.dispatchEvent(new w.Event("submit",{bubbles:true,cancelable:true})); await sleep(400);
+    const wr=writes.filter(x=>/^Wagers!A\d+:L\d+$/.test(x.range)).pop();
+    a.ok(wr&&wr.values[0][8]===130&&wr.values[0][9]===50,"pick form: logged at the payout's odds "+JSON.stringify(wr&&wr.values[0]));
+  }
   // stats money limits + timing
   click($("#t-stats")); await sleep(300);
   click($("#st-sec-money")); await sleep(200);

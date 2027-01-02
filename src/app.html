@@ -1809,14 +1809,17 @@ function logForm(p){
     if(rc&&rc.stake!=null&&!stakeTouched){ let st=capStake(rc.stake,bk,p.sport,num(oin.value),p.market); if(two&&hsF&&hsF.rest&&p.placed) st=Math.min(st,hsF.rest); sin.value=String(st); } };
   oin.addEventListener("input",recalc); lin.addEventListener("input",()=>{ recalc(); if(!sameLine(lin.value,ownLine(p))) pinLinesFresh(recalc); });
   if(p.market!=="Moneyline") pinLinesFresh(recalc);
-  bookSel.onchange=()=>{ const two=bookSel.value==="2"; oin.value=String(two?p.price2:p.price); recalc(); };
+  // the book's exact payout (Jan 1 2027, Kyle: "add total payout and to win like you did on the boosts so I can put the actual amount and it
+  // will update the odds accordingly"): typing it sets exact odds, which redo the check box and settle a win at that amount
+  const payB=payoutBox(oin,sin,bonus.querySelector("input"),()=>{ stakeTouched=true; });   // a payout is for the stake you bet, so the Stake box stops following the edge
+  bookSel.onchange=()=>{ const two=bookSel.value==="2"; payB.clear(); oin.value=String(two?p.price2:p.price); recalc(); };
   const pre=logPrefill&&logPrefill.key===key?logPrefill:null;
   if(pre){ if(pre.which==="2"&&has2) bookSel.value="2"; if(pre.price!=null) oin.value=String(pre.price); if(pre.line!=null) lin.value=String(pre.line); f.dataset.keep="1"; bhint(); }
   const msg=el("div","full"), row=el("div","full row"), save=el("button","btn","Log to Wagers"), cancel=el("button","btn alt","Cancel");
   save.type="submit"; cancel.type="button"; cancel.onclick=()=>{openForm=null;logPrefill=null;renderPicks();};
   row.append(save,cancel);
   if(bookSel.value==="2") oin.value=String(p.price2);
-  f.append(lb,odds,stake,line,rbox); if(hsF) f.append(splitNote); f.append(bonus,bnote,row,msg); recalc();
+  f.append(lb,odds,stake,...payB.nodes,line,rbox); if(hsF) f.append(splitNote); f.append(bonus,bnote,row,msg); recalc();
   let confirmDup=false;
   f.onsubmit=async ev=>{ev.preventDefault(); if(busy) return;
     const second=bookSel.value==="2";
