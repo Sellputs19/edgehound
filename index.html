@@ -2052,7 +2052,8 @@ function legAtLine(l, own){ const m=String(l.market||""), sel=String(l.sel||"");
 function swapLast(text, a, b){ const t=String(text), i=t.lastIndexOf(a); return i<0?null:t.slice(0,i)+b+t.slice(i+a.length); }
 // the line and price boxes for one leg; ML gets a price box only
 function legEditRow(label, l, own, price){
-  const r=el("div","full legedit"), ln=own!=null?inp("Line",lineTxt(l.market,own),"decimal"):null, pr=inp("Price",price!=null?amer(price):"","decimal");
+  // +/- buttons (Jan 2 2027, Kyle: the phone's number pad has no minus key): on every price, and on a spread's line
+  const r=el("div","full legedit"), ln=own!=null?inp("Line",lineTxt(l.market,own),"decimal",/^spread$/i.test(String(l.market||""))):null, pr=inp("Price",price!=null?amer(price):"","decimal",true);
   r.append(el("div","mu",label)); const g=el("div","row"); if(ln) g.append(ln); g.append(pr); r.append(g);
   return {node:r, line:()=>ln?num(val(ln)):null, price:()=>num(val(pr))}; }
 // Edit legs on an open parlay: a leg's line or price as you actually got it. Writes that leg's Parlay_Legs row (K line, L selection,
@@ -3480,9 +3481,11 @@ function pbPropLegs(values){ const out=[], now=Date.now(); (values||[]).forEach(
 // a boost's Sports words: a scan code (nba), a league tag (La Liga), or a group word (Dec 24 2026, Kyle: "Make Soccer work"); same list as scan.py PB_SPORT_GROUPS
 const PB_SPORT_GROUPS={soccer:TG_SOCCER, ncaa:["ncaab","ncaaf"], college:["ncaab","ncaaf"], "ncaa basketball":["ncaab"], "college basketball":["ncaab"], "ncaa football":["ncaaf"], "college football":["ncaaf"], hockey:["nhl","ahl"], basketball:["nba","ncaab","euroleague"], football:["nfl","ncaaf"]};
 function pbSportFits(words, code){ code=String(code||"").toLowerCase(); return words.some(w=>w===code||w===tag(code).toLowerCase()||(PB_SPORT_GROUPS[w]||[]).includes(code)); }
+// sports never used as boost legs (Jan 2 2027, Kyle: "Fix both"): the odds feed keeps showing old AHL prices at the books (scan.py PB_LEG_OFF_SPORTS)
+const PB_LEG_OFF_SPORTS=["ahl"];
 function pbLegsFor(b, legs, nowMs){ const sp=String(b.sports||"").toLowerCase().split(/[|,\/]/).map(x=>x.trim().replace(/\s+/g," ")).filter(Boolean), lo=b.mlo!=null&&Math.abs(b.mlo)>=100?toDec(b.mlo):null;
   const gm=b.games&&b.games.length?new Set(b.games):null;
-  return legs.filter(x=>(!x.sgpOnly||pbSgp(b))&&(!gm||gm.has(String(x.event)))&&bookKey(x.book)===bookKey(b.book)&&x.startMs&&x.startMs-nowMs>=10*60e3&&(lo==null||x.dec>=lo-1e-9)&&(gm||!sp.length||pbSportFits(sp,x.sport))&&
+  return legs.filter(x=>!PB_LEG_OFF_SPORTS.includes(String(x.sport||"").toLowerCase())&&(!x.sgpOnly||pbSgp(b))&&(!gm||gm.has(String(x.event)))&&bookKey(x.book)===bookKey(b.book)&&x.startMs&&x.startMs-nowMs>=10*60e3&&(lo==null||x.dec>=lo-1e-9)&&(gm||!sp.length||pbSportFits(sp,x.sport))&&
     (b.kind==="sgp"||(b.bets.startsWith("prop")?x.prop:b.bets.startsWith("game")?!x.prop:true))); }   // an SGP picks its own legs by its rule (props and the game total)
 // escalating boost (Dec 26 2026, Kyle: "for each additional leg that is added to the parlay, the boost goes up by 5%. It starts at 10% with 3 legs
 // and goes up to 55% at 12+ legs"): Parlay_Boosts W = step per leg (%), X = cap (%); C is the boost at the min leg count. Same rule as scan.py pb_boost_at.
